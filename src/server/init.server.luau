@@ -35,35 +35,67 @@ ensureRemoteEvent(Constants.Remotes.SyncInventory)
 ensureRemoteEvent(Constants.Remotes.PlayDestructionFX)
 ensureRemoteEvent(Constants.Remotes.NotifyMessage)
 ensureRemoteEvent(Constants.Remotes.CheckGamePass)
+ensureRemoteEvent(Constants.Remotes.ComboChanged)
+ensureRemoteEvent(Constants.Remotes.EventChanged)
 ensureRemoteFunction(Constants.Remotes.BuyItem)
+ensureRemoteFunction(Constants.Remotes.RequestRebirth)
+ensureRemoteFunction(Constants.Remotes.ClaimDaily)
 
 -- 2. Require and initialize Subsystems
 local CollisionManager = require(script.CollisionManager)
 local EconomyManager = require(script.EconomyManager)
 local DestructionEngine = require(script.DestructionEngine)
 local ShopServer = require(script.ShopServer)
+local ProgressionService = require(script.ProgressionService)
+local LeaderboardService = require(script.LeaderboardService)
 local TerrainGenerator = require(script.TerrainGenerator)
 local VillageGenerator = require(script.VillageGenerator)
+local World = require(script.World)
+
+-- Characters wait until the whole map exists, so nobody spawns inside a building or falls through the world
+Players.CharacterAutoLoads = false
 
 CollisionManager.Init()
 EconomyManager.Init()
 DestructionEngine.Init()
 ShopServer.Init()
+ProgressionService.Init()
 
--- 3. Procedurally generate map terrain and the Old English Village
-Players.CharacterAutoLoads = false
-local terrainStart = os.clock()
-TerrainGenerator.Generate()
-print(string.format("[TerrainGenerator] Terrain generated in %.2f seconds", os.clock() - terrainStart))
-Players.CharacterAutoLoads = true
-
-for _, player in Players:GetPlayers() do
-	if not player.Character then
-		player:LoadCharacter()
+-- 3. Generate the terrain, the village and the outer areas.
+-- An error in one step is logged, so a broken building can't stop players from spawning.
+local function runStep(name: string, step: () -> ())
+	local started = os.clock()
+	local ok, err = (xpcall :: any)(step, debug.traceback)
+	if ok then
+		print(string.format("[Server] %s finished in %.2f s", name, os.clock() - started))
+	else
+		warn(string.format("[Server] %s failed: %s", name, tostring(err)))
 	end
 end
 
-VillageGenerator.Generate()
+runStep("Terrain", TerrainGenerator.Generate)
+runStep("Village", VillageGenerator.Generate)
+runStep("World", World.Generate)
+runStep("Leaderboard", LeaderboardService.Init)
+runStep("Spawn", function()
+	-- One spawn on the open side of the town square. Any other spawn in the place would drop players on a building.
+	for _, instance in workspace:GetDescendants() do
+		if instance:IsA("SpawnLocation") then
+			instance.Enabled = false
+		end
+	end
+	local spawnPoint = Instance.new("SpawnLocation")
+	spawnPoint.Name = "TownSpawn"
+	spawnPoint.Size = Vector3.new(12, 1, 6)
+	spawnPoint.CFrame = CFrame.new(0, 0.55, 16) -- facing the well and the leaderboard
+	spawnPoint.Anchored = true
+	spawnPoint.CanCollide = false
+	spawnPoint.CanQuery = false
+	spawnPoint.Transparency = 1
+	spawnPoint.Neutral = true
+	spawnPoint.Duration = 0
+	spawnPoint.Parent = workspace
+end)
 
 local function hasWeaponInBackpack(player: Player): boolean
 	local currentBackpack = player:FindFirstChild("Backpack")
@@ -172,22 +204,28 @@ EconomyManager.ProfileLoaded:Connect(function(player: Player)
 	end
 end)
 
-Players.PlayerAdded:Connect(function(player)
+local function setupPlayer(player: Player)
 	player.CharacterAdded:Connect(function(character)
 		onCharacterSpawned(player, character)
 	end)
 	if player.Character then
 		onCharacterSpawned(player, player.Character)
 	end
-end)
+end
 
+Players.PlayerAdded:Connect(setupPlayer)
 for _, player in Players:GetPlayers() do
-	if player.Character then
-		onCharacterSpawned(player, player.Character)
+	setupPlayer(player)
+end
+
+-- 5. The map is ready: let characters in
+Players.CharacterAutoLoads = true
+for _, player in Players:GetPlayers() do
+	if not player.Character then
+		task.spawn(function()
+			player:LoadCharacter()
+		end)
 	end
-	player.CharacterAdded:Connect(function(character)
-		onCharacterSpawned(player, character)
-	end)
 end
 
 print("[Server] Destruction Village Server systems fully running!")

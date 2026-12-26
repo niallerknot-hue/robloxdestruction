@@ -1,7 +1,7 @@
 # Agent instructions: robloxdestruction
 
 Roblox game written in Luau. Files on disk are the source of truth. Rojo syncs them into Roblox Studio.
-The game concept is not decided yet (see README.md).
+See README.md, docs/MAP.md and tasks/016-expansion.md.
 
 ## Layout
 

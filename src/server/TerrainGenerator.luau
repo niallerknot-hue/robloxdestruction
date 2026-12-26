@@ -5,7 +5,7 @@ local TerrainGenerator = {}
 
 -- Overall map bounds (in studs)
 local MAP_MIN_X = -300
-local MAP_MAX_X = 480
+local MAP_MAX_X = 640
 local MAP_MIN_Z = -340
 local MAP_MAX_Z = 360
 local MAP_MIN_Y = -32
@@ -31,12 +31,96 @@ local HILL_CENTER_Z = -200
 local HILL_RADIUS = 130
 local HILL_HEIGHT = 40
 
--- Castle plateau specification: Centre (400, 0), radius 70, top at y = 35 (sloped sides, flat top)
-local PLATEAU_CENTER_X = 400
-local PLATEAU_CENTER_Z = 0
-local PLATEAU_RADIUS = 70
-local PLATEAU_INNER_RADIUS = 46
+-- Castle plateau specification: flat at exactly y = 35 inside radius 120, sloped down to radius 160
+local PLATEAU_CENTER_X = 460
+local PLATEAU_CENTER_Z = -60
+local PLATEAU_RADIUS = 160
+local PLATEAU_INNER_RADIUS = 120
 local PLATEAU_TOP_Y = 35
+
+-- Roads painted into the terrain. The castle road also reshapes the ground into a steady climb.
+local CASTLE_ROAD_POINTS = {
+	{ 140, 0 },
+	{ 250, -30 },
+	{ 345, -60 },
+}
+local CASTLE_ROAD_HALF_WIDTH = 8
+local CASTLE_ROAD_MIN_BANK = 8
+local CASTLE_ROAD_BANK_PER_STUD = 1.2
+local CASTLE_ROAD_RAMP_START = 8 -- distance along the road before it starts climbing
+local CASTLE_ROAD_RAMP_END = 204 -- reaches the top just outside the flat plateau
+
+local LAKE_PATH_POINTS = {
+	{ 140, 110 },
+	{ 183, 130 },
+	{ 227, 130 },
+	{ 294, 112 },
+	{ 334, 132 },
+	{ 366, 162 },
+}
+local LAKE_PATH_HALF_WIDTH = 4
+
+-- Village lanes on the flat pad, between the building footprints in docs/MAP.md. Material only.
+local STREET_HALF_WIDTH = 4
+local VILLAGE_STREETS: { { points: { { number } }, material: Enum.Material } } = {
+	-- Plaza to the castle road
+	{
+		points = { { 28, 8 }, { 60, 8 }, { 76, -7 }, { 118, -7 }, { 132, 0 }, { 140, 0 } },
+		material = Enum.Material.Cobblestone,
+	},
+	-- East street to the lake path
+	{
+		points = { { 76, -7 }, { 72, 30 }, { 72, 102 }, { 92, 108 }, { 140, 110 } },
+		material = Enum.Material.Cobblestone,
+	},
+	-- Church, past the west side of the barn
+	{ points = { { -20, -28 }, { -20, -102 }, { 16, -105 } }, material = Enum.Material.Cobblestone },
+	-- Farm yard
+	{ points = { { -20, -50 }, { 2, -50 } }, material = Enum.Material.Ground },
+	-- South row
+	{ points = { { 2, 28 }, { 2, 102 } }, material = Enum.Material.Cobblestone },
+	{ points = { { -44, 102 }, { 72, 102 } }, material = Enum.Material.Cobblestone },
+	-- Hamlet
+	{ points = { { -44, 102 }, { -101, 120 }, { -101, 165 } }, material = Enum.Material.Ground },
+	{ points = { { -101, 120 }, { -134, 110 } }, material = Enum.Material.Ground },
+	-- River dock
+	{
+		points = { { -28, 10 }, { -60, 10 }, { -140, 40 }, { -220, 60 }, { -244, 60 } },
+		material = Enum.Material.Ground,
+	},
+}
+
+-- Cobbles under the plateau's buildings and square, so no grass pokes through their floors: { x0, x1, z0, z1 }
+local PAVED = {
+	{ 439, 546, -129, -41 }, -- castle bailey
+	{ 382, 428, -26, 18 }, -- market square
+	{ 391, 419, -51, -35 }, -- guildhall
+	{ 366, 382, -39, -5 }, -- houses west of the square
+	{ 392, 424, 16, 32 },
+	{ 429, 445, -23, 12 },
+	{ 390, 424, -111, -93 },
+	{ 425, 441, -114, -98 },
+}
+
+-- Hills around the edge of the map, so it doesn't end in a bare cliff
+local RIM_WIDTH = 30
+local RIM_HEIGHT = 18
+
+-- Level building spots. A nil Height keeps the natural height at the centre.
+export type Pad = { X: number, Z: number, Radius: number, Blend: number, Height: number? }
+
+local PADS: { [string]: Pad } = {
+	Watchtower = { X = 250, Z = -200, Radius = 14, Blend = 12 },
+	Abbey = { X = 196, Z = -240, Radius = 25, Blend = 14 },
+	StoneCircle = { X = 302, Z = -244, Radius = 19, Blend = 12 },
+	Boathouse = { X = 379, Z = 158, Radius = 16, Blend = 10, Height = 0.5 },
+	Dock = { X = -236, Z = 62, Radius = 20, Blend = 8, Height = 0.5 },
+	Bridge1West = { X = 183, Z = 130, Radius = 6, Blend = 8, Height = 0.5 },
+	Bridge1East = { X = 227, Z = 130, Radius = 6, Blend = 8, Height = 0.5 },
+	Bridge2West = { X = 294, Z = 112, Radius = 6, Blend = 8, Height = 0.5 },
+	Bridge2East = { X = 334, Z = 132, Radius = 6, Blend = 8, Height = 0.5 },
+}
+TerrainGenerator.Pads = PADS
 
 -- River specification: polyline route through 12 points
 -- Width 24 (half-width 12, bank width 8)
@@ -55,7 +139,7 @@ type RiverSegment = {
 }
 
 local RIVER_POINTS = {
-	{ -290, -330 },
+	{ -289, -292 }, -- springs from the northern rim
 	{ -285, -150 },
 	{ -270, 0 },
 	{ -265, 120 },
@@ -114,47 +198,125 @@ local LAKE_INNER_RADIUS = 80
 local LAKE_SURFACE_Y = -2
 local LAKE_FLOOR_Y = -10
 
+-- Distance to a polyline, and how far along it the nearest point lies
+local function distanceToPath(points: { { number } }, x: number, z: number): (number, number)
+	local best, bestAlong = math.huge, 0
+	local travelled = 0
+	for i = 1, #points - 1 do
+		local ax, az = points[i][1], points[i][2]
+		local vx, vz = points[i + 1][1] - ax, points[i + 1][2] - az
+		local length = math.sqrt(vx * vx + vz * vz)
+		local t = math.clamp(((x - ax) * vx + (z - az) * vz) / (length * length), 0, 1)
+		local dx, dz = x - (ax + t * vx), z - (az + t * vz)
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist < best then
+			best, bestAlong = dist, travelled + t * length
+		end
+		travelled += length
+	end
+	return best, bestAlong
+end
+
+local function smoothStep(t: number): number
+	t = math.clamp(t, 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+-- Rolling ground, north-east hills and the castle plateau, before pads, roads and water
+local function naturalHeight(x: number, z: number): number
+	-- Base gentle ground noise (roughly 6 studs variation)
+	local height = math.noise(x * 0.012, z * 0.012, 1.25) * 6
+
+	-- North-east hills (rolling hills, bell curve with secondary noise)
+	local dxHills, dzHills = x - HILL_CENTER_X, z - HILL_CENTER_Z
+	local distHills = math.sqrt(dxHills * dxHills + dzHills * dzHills)
+	if distHills < HILL_RADIUS then
+		local bell = (1 + math.cos(math.pi * distHills / HILL_RADIUS)) * 0.5
+		local rolling = 0.85 + 0.3 * math.noise(x * 0.025, z * 0.025, 2.5)
+		height += HILL_HEIGHT * bell * rolling
+	end
+
+	-- Castle plateau: blends everything else away so the top is exactly flat
+	local dxPlateau, dzPlateau = x - PLATEAU_CENTER_X, z - PLATEAU_CENTER_Z
+	local distPlateau = math.sqrt(dxPlateau * dxPlateau + dzPlateau * dzPlateau)
+	if distPlateau < PLATEAU_RADIUS then
+		local weight = smoothStep((PLATEAU_RADIUS - distPlateau) / (PLATEAU_RADIUS - PLATEAU_INNER_RADIUS))
+		height = height * (1 - weight) + PLATEAU_TOP_Y * weight
+	end
+
+	return height
+end
+
+local padHeights: { [string]: number } = {}
+for name, pad in PADS do
+	padHeights[name] = pad.Height or naturalHeight(pad.X, pad.Z)
+end
+
 type HeightSample = {
 	GroundHeight: number,
 	WaterSurface: number?,
 	IsPlateauSlope: boolean,
+	Road: Enum.Material?,
 }
 
 local function sampleHeight(x: number, z: number): HeightSample
-	-- 1. Base gentle ground noise outside the pad (roughly 6 studs variation)
-	local groundNoise = math.noise(x * 0.012, z * 0.012, 1.25) * 6
+	-- 1 to 3. Noise, hills and plateau
+	local landHeight = naturalHeight(x, z)
 
-	-- 2. North-east hills (rolling hills, bell curve with secondary noise)
-	local dxHills = x - HILL_CENTER_X
-	local dzHills = z - HILL_CENTER_Z
-	local distHills = math.sqrt(dxHills * dxHills + dzHills * dzHills)
-	local hillsHeight = 0
-	if distHills < HILL_RADIUS then
-		local t = distHills / HILL_RADIUS
-		local bell = (1 + math.cos(math.pi * t)) * 0.5
-		local rolling = 0.85 + 0.3 * math.noise(x * 0.025, z * 0.025, 2.5)
-		hillsHeight = HILL_HEIGHT * bell * rolling
-	end
-
-	-- 3. Castle plateau (flat top at 35, sloped sides to 70)
-	local dxPlateau = x - PLATEAU_CENTER_X
-	local dzPlateau = z - PLATEAU_CENTER_Z
-	local distPlateau = math.sqrt(dxPlateau * dxPlateau + dzPlateau * dzPlateau)
-	local plateauHeight = 0
-	local isPlateauSlope = false
-	if distPlateau < PLATEAU_RADIUS then
-		if distPlateau <= PLATEAU_INNER_RADIUS then
-			plateauHeight = PLATEAU_TOP_Y
-		else
-			isPlateauSlope = true
-			local t = (PLATEAU_RADIUS - distPlateau) / (PLATEAU_RADIUS - PLATEAU_INNER_RADIUS)
-			local smoothSlope = t * t * (3 - 2 * t)
-			plateauHeight = PLATEAU_TOP_Y * smoothSlope
+	for name, pad in PADS do
+		local reach = pad.Radius + pad.Blend
+		local dx, dz = x - pad.X, z - pad.Z
+		if math.abs(dx) < reach and math.abs(dz) < reach then
+			local weight = smoothStep((reach - math.sqrt(dx * dx + dz * dz)) / pad.Blend)
+			landHeight = landHeight * (1 - weight) + padHeights[name] * weight
 		end
 	end
 
-	-- Land height before pad blending and water carving
-	local landHeight = groundNoise + hillsHeight + plateauHeight
+	local dxPlateau, dzPlateau = x - PLATEAU_CENTER_X, z - PLATEAU_CENTER_Z
+	local distPlateau = math.sqrt(dxPlateau * dxPlateau + dzPlateau * dzPlateau)
+	local isPlateauSlope = distPlateau > PLATEAU_INNER_RADIUS and distPlateau < PLATEAU_RADIUS
+
+	-- Castle road: a level cross-section climbing at a steady grade, with banks wide enough to stay gentle
+	local road: Enum.Material? = nil
+	local roadDist, along = distanceToPath(CASTLE_ROAD_POINTS, x, z)
+	local climb = math.clamp((along - CASTLE_ROAD_RAMP_START) / (CASTLE_ROAD_RAMP_END - CASTLE_ROAD_RAMP_START), 0, 1)
+	local roadHeight = PLATEAU_TOP_Y * climb
+	local bank = math.max(CASTLE_ROAD_MIN_BANK, math.abs(roadHeight - landHeight) * CASTLE_ROAD_BANK_PER_STUD)
+	if roadDist < CASTLE_ROAD_HALF_WIDTH + bank then
+		local weight = smoothStep((CASTLE_ROAD_HALF_WIDTH + bank - roadDist) / bank)
+		landHeight = landHeight * (1 - weight) + roadHeight * weight
+		if roadDist <= CASTLE_ROAD_HALF_WIDTH then
+			road = Enum.Material.Cobblestone
+			isPlateauSlope = false
+		end
+	end
+	if not road and distanceToPath(LAKE_PATH_POINTS, x, z) <= LAKE_PATH_HALF_WIDTH then
+		road = Enum.Material.Ground
+	end
+	if not road then
+		for _, street in VILLAGE_STREETS do
+			if distanceToPath(street.points, x, z) <= STREET_HALF_WIDTH then
+				road = street.material
+				break
+			end
+		end
+	end
+	if not road then
+		for _, area in PAVED do
+			if x >= area[1] and x <= area[2] and z >= area[3] and z <= area[4] then
+				road = Enum.Material.Cobblestone
+				break
+			end
+		end
+	end
+
+	-- Boundary rim. The river and lake are carved afterwards, so they still cut through it.
+	local edge = math.min(x - MAP_MIN_X, MAP_MAX_X - x, z - MAP_MIN_Z, MAP_MAX_Z - z)
+	if edge < RIM_WIDTH then
+		local weight = smoothStep((RIM_WIDTH - edge) / (RIM_WIDTH - 6))
+		local hills = RIM_HEIGHT + math.noise(x * 0.03, z * 0.03, 4.5) * 10
+		landHeight = math.min(landHeight + weight * hills, MAP_MAX_Y - 4)
+	end
 
 	-- 4. Village pad blending (flat at 0, edges blend over 20 studs)
 	local dxPad = math.max(0, math.max(PAD_MIN_X - x, x - PAD_MAX_X))
@@ -226,32 +388,40 @@ local function sampleHeight(x: number, z: number): HeightSample
 		GroundHeight = groundHeight,
 		WaterSurface = waterSurface,
 		IsPlateauSlope = isPlateauSlope,
+		Road = road,
 	}
 end
+
+-- Roblox renders a solid surface this far above the height its voxel occupancies describe
+local SURFACE_OFFSET = 2
 
 local function determineVoxel(sample: HeightSample, voxelCenterY: number): (Enum.Material, number, number)
 	local groundHeight = sample.GroundHeight
 	local waterSurface = sample.WaterSurface
 	local voxelBottom = voxelCenterY - 2
 	local voxelTop = voxelCenterY + 2
+	-- The height written to voxels, so that the visible surface lands on groundHeight
+	local solidHeight = groundHeight - SURFACE_OFFSET
 
 	-- Solid ground occupancy
 	local solidOcc = 0.0
 	local material = Enum.Material.Air
 
-	if voxelBottom >= groundHeight then
+	if voxelBottom >= solidHeight then
 		solidOcc = 0.0
-	elseif voxelTop <= groundHeight then
+	elseif voxelTop <= solidHeight then
 		solidOcc = 1.0
 	else
-		solidOcc = math.clamp((groundHeight - voxelBottom) / 4, 0.05, 1.0)
+		solidOcc = math.clamp((solidHeight - voxelBottom) / 4, 0.05, 1.0)
 	end
 
 	-- Material assignment for solid voxels
 	if solidOcc > 0 then
-		local depth = groundHeight - voxelCenterY
+		local depth = solidHeight - voxelCenterY
 		if waterSurface ~= nil and math.abs(groundHeight - waterSurface) <= 3 then
 			material = Enum.Material.Sand
+		elseif sample.Road and depth <= 6 then
+			material = sample.Road
 		elseif depth > 20 or sample.IsPlateauSlope then
 			material = Enum.Material.Rock
 		elseif depth > 6 then
@@ -263,9 +433,9 @@ local function determineVoxel(sample: HeightSample, voxelCenterY: number): (Enum
 
 	-- Liquid water occupancy
 	local liquidOcc = 0.0
-	if waterSurface ~= nil and voxelBottom < waterSurface and voxelTop > groundHeight then
+	if waterSurface ~= nil and voxelBottom < waterSurface and voxelTop > solidHeight then
 		local waterTop = math.min(voxelTop, waterSurface)
-		local waterBottom = math.max(voxelBottom, groundHeight)
+		local waterBottom = math.max(voxelBottom, solidHeight)
 		if waterTop > waterBottom then
 			local rawLiquid = (waterTop - waterBottom) / 4
 			liquidOcc = math.clamp(rawLiquid, 0.0, 1.0 - solidOcc)
@@ -279,6 +449,50 @@ local function determineVoxel(sample: HeightSample, voxelCenterY: number): (Enum
 	end
 
 	return material, solidOcc, liquidOcc
+end
+
+TerrainGenerator.Bounds = { MinX = MAP_MIN_X, MaxX = MAP_MAX_X, MinZ = MAP_MIN_Z, MaxZ = MAP_MAX_Z }
+
+-- Ground height (not counting water) at a world position
+function TerrainGenerator.GetHeight(x: number, z: number): number
+	return sampleHeight(x, z).GroundHeight
+end
+
+-- Height of the water surface at a position, or nil on dry land
+function TerrainGenerator.GetWaterSurface(x: number, z: number): number?
+	return sampleHeight(x, z).WaterSurface
+end
+
+-- True if a circle of the given radius stays clear of water, roads, level pads, the plateau and the village pad
+function TerrainGenerator.IsOpenLand(x: number, z: number, radius: number): boolean
+	local reach = radius + 8
+	if x - reach < MAP_MIN_X or x + reach > MAP_MAX_X or z - reach < MAP_MIN_Z or z + reach > MAP_MAX_Z then
+		return false
+	end
+	if x > PAD_MIN_X - radius and x < PAD_MAX_X + radius and z > PAD_MIN_Z - radius and z < PAD_MAX_Z + radius then
+		return false
+	end
+	if getDistanceToRiverPolyline(x, z) < RIVER_HALF_WIDTH + RIVER_BANK_WIDTH + radius then
+		return false
+	end
+	if math.sqrt((x - LAKE_CENTER_X) ^ 2 + (z - LAKE_CENTER_Z) ^ 2) < LAKE_RADIUS + radius then
+		return false
+	end
+	if math.sqrt((x - PLATEAU_CENTER_X) ^ 2 + (z - PLATEAU_CENTER_Z) ^ 2) < PLATEAU_RADIUS + radius then
+		return false
+	end
+	if distanceToPath(CASTLE_ROAD_POINTS, x, z) < CASTLE_ROAD_HALF_WIDTH + 8 + radius then
+		return false
+	end
+	if distanceToPath(LAKE_PATH_POINTS, x, z) < LAKE_PATH_HALF_WIDTH + 3 + radius then
+		return false
+	end
+	for _, pad in PADS do
+		if math.sqrt((x - pad.X) ^ 2 + (z - pad.Z) ^ 2) < pad.Radius + radius + 4 then
+			return false
+		end
+	end
+	return true
 end
 
 function TerrainGenerator.Generate()

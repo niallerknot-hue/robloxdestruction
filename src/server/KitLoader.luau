@@ -22,7 +22,8 @@ function KitLoader.Spawn(kitName: string, parent: Instance, origin: CFrame, stru
 	clone:PivotTo(origin)
 	clone.Parent = parent
 
-	DestructionEngine.RegisterStructure(structureId, clone.Name, 35)
+	DestructionEngine.RegisterStructure(structureId, clone.Name, 35, origin.Position.Y)
+	DestructionEngine.AddRoot(clone)
 
 	for _, desc in clone:GetDescendants() do
 		if desc:IsA("BasePart") then
@@ -32,6 +33,7 @@ function KitLoader.Spawn(kitName: string, parent: Instance, origin: CFrame, stru
 				DestructionEngine.RegisterDestructiblePart(desc, 60, 10, structureId)
 			elseif prefix == "S_" then
 				desc.CanCollide = true
+				DestructionEngine.AddSupport(structureId, desc)
 			else
 				warn(
 					string.format(

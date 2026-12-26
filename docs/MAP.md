@@ -1,24 +1,35 @@
 # Map Plan
 
-Overall map bounds: x −300 to 480, z −340 to 360 (studs).
+Overall map bounds: x −300 to 640, z −340 to 360 (studs). Terrain is built by `TerrainGenerator`; everything beyond the
+village is built by `src/server/World/` into the `ExpandedWorld` folder.
 
-## Zones
+## Terrain
 
-| Zone | Shape and position | Notes |
+| Feature | Shape and position | Notes |
 |---|---|---|
-| Village pad | x −220 to 140, z −150 to 190, flat at y = 0 | Doubles the old village footprint. Everything from the old village stays on this pad. Edges blend into the land outside over 20 studs. |
-| River | Polyline route through 15 points: (−290, −330), (−285, −150), (−270, 0), (−265, 120), (−265, 200), (−215, 250), (−120, 255), (0, 255), (130, 260), (200, 170), (210, 90), (290, 60), (330, 70), (320, 110), (300, 150), width 24 | Runs west of village, south of village, north-east between village and lake, along castle south-west side, and down into lake. Surface at y = −2, channel floor at y = −6. Closest distance to village pad is 35.08 studs (>= 30 studs required). |
-| North-east hills | Centre (250, −200), radius 130, height 40 above the land | Rolling hills. They can overlap the north-east corner of the pad, but the pad stays flat. |
-| Castle plateau | Centre (400, 0), radius 70, top at y = 35 | Sloped sides, flat top. The castle and the second market town go here, in a later task. |
-| Lake | Centre (300, 240), radius 110 (flat basin radius 80) | Surface at y = −2, basin floor at y = −10. River enters directly into the lake from the north shore. Gap to castle plateau is 80 studs; gap to village pad is 57.63 studs. A boathouse will go on the north shore in a later task. |
+| Village pad | x −220 to 140, z −150 to 190, flat at y = 0 | Edges blend into the land outside over 20 studs. |
+| River | Polyline through (−289, −292), (−285, −150), (−270, 0), (−265, 120), (−265, 200), (−215, 250), (−120, 255), (0, 255), (130, 260), (200, 170), (210, 90), (290, 60), (330, 70), (320, 110), (300, 150), width 24 | Surface y = −2, floor y = −6. |
+| Lake | Centre (300, 240), radius 110 (flat basin 80) | Surface y = −2, floor y = −10. |
+| North-east hills | Centre (250, −200), radius 130, height about 40 | |
+| Castle plateau | Centre (460, −60), flat radius 120 at exactly y = 35, slopes out to radius 160 | Castle and market town. |
+| Castle road | (140, 0) → (250, −30) → (345, −60), 16 wide, cobbled | Climbs steadily from y 0 to 35 (about 13° at most). |
+| Lake path | (140, 110) → (183, 130) → bridge → (227, 130) → (294, 112) → bridge → (334, 132) → (366, 162), 8 wide | |
+| Village streets | Plaza to the castle road, lake path, church, farm, south row, hamlet and river dock, 8 wide | Painted on the flat pad (`VILLAGE_STREETS`). |
+| Boundary | Hilly rim on the outer 30 studs, invisible walls at the bounds (`World`) | The river springs from the northern rim near (−289, −292). |
+| Voxel offset | Voxels are written 2 studs below the intended height | So the visible surface matches `GetHeight`. |
+| Level pads | Watchtower, abbey, stone circle, boathouse, dock and the four bridge ends | `TerrainGenerator.Pads`. |
 
-## Later Tasks by Zone
+## Areas beyond the village
 
-- **Village pad**: Completed in Task 007 (village doubled with east street cottages, north green church, south row cottages, south-west hamlet, and tree protection).
-- **River**: A later task will build a wooden river dock on the pad edge at (−215, 40) and add riverboats.
-- **North-east hills**: A later task will place hilltop ruins, stone watchtowers, and mountain trails for player exploration and demolition.
-- **Castle plateau**: A later task will build the medieval stone castle, defensive curtain walls, and a second market town atop the plateau.
-- **Lake**: A later task will build a lakeside boathouse and fishing pier on the north shore with navigable watercraft.
+Part counts are from an offline run of the generators, not from Roblox.
+
+| Area (zone) | Contents | Parts | Budget |
+|---|---|---|---|
+| Castle (Castle) | Curtain wall x 447 to 543, z −127 to −43, four octagonal towers, west gatehouse with a 16 wide passage at z −85, keep at (520, −85) with three flights of stairs, great hall at (478, −55), chapel at (475, −115), stables, well | 1,568 | 2,400 |
+| Market town (Market) | Square at (405, −4), market cross, 10 stalls, lanterns, carts, guildhall at (405, −43), 9 two-storey houses | 1,462 | 1,800 |
+| Waterfront (Dock, Lake) | River pier, crane, cargo and fishing shack near (−240, 60); boathouse and pier at (375, 162); arched bridges at (205, 130) and (314, 122); 4 rowboats (`BoatService`) | 342 | 700 |
+| Hills (Hills) | Watchtower (250, −200) with ladder, ruined abbey (196, −240), stone circle (302, −244) | 274 | 500 |
+| Countryside | 110 trees in 11 groves, rocks, hedgerows, wildflowers, seeded with 1066 | about 625 | 700 |
 
 ## Village Footprints
 
@@ -48,6 +59,11 @@ The village pad (x −220 to 140, z −150 to 190) contains the following buildi
 | Delivery Van | (12, −18) | 8 × 16 | Structure | Town square vehicle |
 | Farm Wagon | (−18, 16) | 8 × 12 | Structure | Town square vehicle |
 | Pilot Cottage (Kit) | (−195, −120) | 18 × 22 | Model / Kit | North-west pad edge, modular Blender pilot cottage |
+
+### Structure Regeneration Rule (Destruction Engine v2)
+
+Structures remain broken until at least 60% (`Constants.Destruction.RegenThreshold`) of their parts are destroyed (bricks and single-part elements combined). Once the threshold is reached, regeneration of the entire structure is scheduled after 35 seconds (`Constants.Destruction.StructureRestoreDelay`). If damage drops below the threshold prior to timer completion, regeneration is cancelled. There is no timed restore below the threshold.
+
 
 ### Blender Cottage Kit Workflow
 

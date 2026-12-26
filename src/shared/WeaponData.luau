@@ -13,6 +13,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "The trusty old sledge hammer. Hits hard, shatters wood and glass easily.",
 		ModelColor = Color3.fromRGB(115, 115, 120),
 		HeadMaterial = Enum.Material.Metal,
+		AimMode = "Melee",
 	},
 	spiked_sledge = {
 		Id = "spiked_sledge",
@@ -26,6 +27,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "Reinforced with iron spikes. Cleaves through brick and timber.",
 		ModelColor = Color3.fromRGB(180, 50, 40),
 		HeadMaterial = Enum.Material.DiamondPlate,
+		AimMode = "Melee",
 	},
 	iron_demolisher = {
 		Id = "iron_demolisher",
@@ -39,6 +41,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "Massive cast-iron war mallet capable of taking down whole walls.",
 		ModelColor = Color3.fromRGB(80, 85, 95),
 		HeadMaterial = Enum.Material.CorrodedMetal,
+		AimMode = "Melee",
 	},
 	heavy_sledge_axe = {
 		Id = "heavy_sledge_axe",
@@ -52,6 +55,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "Double-sided hybrid battle axe and demolition hammer.",
 		ModelColor = Color3.fromRGB(190, 140, 40),
 		HeadMaterial = Enum.Material.Metal,
+		AimMode = "Melee",
 	},
 	industrial_jackhammer = {
 		Id = "industrial_jackhammer",
@@ -65,6 +69,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "High-frequency pneumatic hammer that pulverizes stone foundations.",
 		ModelColor = Color3.fromRGB(240, 180, 0),
 		HeadMaterial = Enum.Material.Neon,
+		AimMode = "Melee",
 	},
 	dual_chainsaws = {
 		Id = "dual_chainsaws",
@@ -78,6 +83,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "Twin roaring gas-powered saw blades that shred everything in sight.",
 		ModelColor = Color3.fromRGB(220, 40, 20),
 		HeadMaterial = Enum.Material.Metal,
+		AimMode = "Melee",
 	},
 	dynamite_launcher = {
 		Id = "dynamite_launcher",
@@ -91,6 +97,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "Fires bundles of demolition dynamite creating shockwaves of destruction.",
 		ModelColor = Color3.fromRGB(160, 25, 25),
 		HeadMaterial = Enum.Material.Neon,
+		AimMode = "Mouse",
 	},
 	plasma_annihilator = {
 		Id = "plasma_annihilator",
@@ -104,6 +111,7 @@ local WeaponData: { [string]: Types.WeaponInfo } = {
 		Description = "Experimental plasma cannon that vaporizes buildings into ash.",
 		ModelColor = Color3.fromRGB(0, 180, 255),
 		HeadMaterial = Enum.Material.Neon,
+		AimMode = "Mouse",
 	},
 }
 

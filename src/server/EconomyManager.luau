@@ -1,7 +1,9 @@
 --!strict
 local DataStoreService = game:GetService("DataStoreService")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
@@ -9,24 +11,104 @@ local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Typ
 local EconomyManager = {}
 
 local DATA_KEY_PREFIX = "DestructionVillage_v1_"
-local playerDataStore: DataStore? = nil
+local DATA_STORE_NAME = "DestructionVillagePlayerData_v1"
+-- How long BindToClose waits for saves. Roblox allows 30 seconds.
+local SHUTDOWN_TIMEOUT = 27
+local MAX_SAVED_QUESTS = 10
+-- Session lock: a saved record carries _Lock = { JobId, Time } while a server has it loaded.
+-- A lock this old has missed about three autosaves, so its server is taken to be gone.
+local LOCK_STALE_SECONDS = Constants.Autosave.IntervalSeconds * 3
+local LOAD_WAIT_SECONDS = 30
+local LOAD_RETRY_SECONDS = 5
+-- Studio has an empty JobId
+local SERVER_ID = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
 
--- Attempt to connect to DataStore with warning on failure
-local dataStoreSuccess, dataStoreResult = pcall(function()
-	return DataStoreService:GetDataStore("DestructionVillagePlayerData_v1")
-end)
-if dataStoreSuccess and dataStoreResult then
-	playerDataStore = dataStoreResult
-else
-	warn(string.format("[EconomyManager] Failed to get DataStore: %s", tostring(dataStoreResult)))
+type PlayerStore = {
+	GetAsync: (self: PlayerStore, key: string) -> any,
+	SetAsync: (self: PlayerStore, key: string, value: any) -> (),
+	UpdateAsync: (self: PlayerStore, key: string, transform: (any) -> any) -> any,
+}
+
+type Profile = {
+	player: Player,
+	data: Types.PlayerData,
+	session: string, -- stored in the record; a later load anywhere replaces it and locks this one out
+	lockLost: boolean,
+	version: number, -- bumped on every change
+	finalVersion: number, -- version written by the last leave or shutdown save
+	saveQueued: boolean, -- a save is waiting in the queue and hasn't read the data yet
+	finalRequested: boolean,
+	nextAutosave: number,
+}
+
+-- Only an unpublished place open in Studio: it has no DataStores. A published place has a non-zero PlaceId,
+-- and a live server is never Studio, so both checks keep real saves out of this path.
+EconomyManager.UsingMemoryStore = RunService:IsStudio() and game.PlaceId == 0
+
+local function deepCopyValue(value: any): any
+	if type(value) ~= "table" then
+		return value
+	end
+	local copy = {}
+	for k, v in value do
+		copy[k] = deepCopyValue(v)
+	end
+	return copy
 end
 
-local sessionData: { [number]: Types.PlayerData } = {}
-local loadedPlayers: { [number]: boolean } = {}
+local function createMemoryStore(): PlayerStore
+	local values: { [string]: any } = {}
+	local store: PlayerStore = {
+		GetAsync = function(_self: PlayerStore, key: string): any
+			return deepCopyValue(values[key])
+		end,
+		SetAsync = function(_self: PlayerStore, key: string, value: any)
+			values[key] = deepCopyValue(value)
+		end,
+		UpdateAsync = function(_self: PlayerStore, key: string, transform: (any) -> any): any
+			local newValue = transform(deepCopyValue(values[key]))
+			if newValue ~= nil then
+				values[key] = deepCopyValue(newValue)
+			end
+			return deepCopyValue(values[key])
+		end,
+	}
+	return store
+end
+
+local playerDataStore: PlayerStore? = nil
+
+if EconomyManager.UsingMemoryStore then
+	playerDataStore = createMemoryStore()
+	print("[EconomyManager] Unpublished place in Studio: saves are kept in memory and lost when the playtest stops.")
+else
+	-- Attempt to connect to DataStore with warning on failure
+	local dataStoreSuccess, dataStoreResult = pcall(function()
+		return DataStoreService:GetDataStore(DATA_STORE_NAME)
+	end)
+	if dataStoreSuccess and dataStoreResult then
+		playerDataStore = (dataStoreResult :: any) :: PlayerStore
+	else
+		warn(string.format("[EconomyManager] Failed to get DataStore: %s", tostring(dataStoreResult)))
+	end
+end
+
+-- Loaded profiles only. A profile that failed to load is never here, so it never saves.
+local profiles: { [number]: Profile } = {}
 local inFlightPurchases: { [string]: boolean } = {}
+-- One FIFO queue per UserId for every read and write of that player's key. Present while held.
+local queues: { [number]: { thread } } = {}
+local loading: { [Player]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+local departed: { [Player]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+local syncPending: { [Player]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+local closing = false
 
 local profileLoadedEvent = Instance.new("BindableEvent")
 EconomyManager.ProfileLoaded = profileLoadedEvent.Event
+
+local profileReleasedEvent = Instance.new("BindableEvent")
+-- Fired as (userId, totalDestroyed) when a loaded player leaves
+EconomyManager.ProfileReleased = profileReleasedEvent.Event
 
 local function getDefaultData(): Types.PlayerData
 	return {
@@ -48,43 +130,102 @@ local function getDefaultData(): Types.PlayerData
 			TotalEarnings = 0,
 		},
 		ProcessedReceipts = {},
+		Rebirths = 0,
+		Quests = {},
+		Daily = {
+			LastClaim = 0,
+			Streak = 0,
+		},
+		ZonesFound = {},
 	}
 end
 
 local function deepCopyPlayerData(data: Types.PlayerData): Types.PlayerData
-	local copyReceipts: { [string]: boolean } = {}
-	if data.ProcessedReceipts then
-		for k, v in data.ProcessedReceipts do
-			copyReceipts[k] = v
+	return deepCopyValue(data) :: Types.PlayerData
+end
+
+-- A finite number of zero or more, otherwise the fallback
+local function readNumber(value: any, fallback: number): number
+	if type(value) == "number" and value >= 0 and value < math.huge then
+		return value
+	end
+	return fallback
+end
+
+local function readString(value: any, fallback: string): string
+	return if type(value) == "string" then value else fallback
+end
+
+local function readFlags(value: any, into: { [string]: boolean })
+	if type(value) ~= "table" then
+		return
+	end
+	for k, v in value do
+		if type(k) == "string" and type(v) == "boolean" then
+			into[k] = v
 		end
 	end
+end
 
-	local copy: Types.PlayerData = {
-		Dollars = data.Dollars,
-		EquippedWeapon = data.EquippedWeapon,
-		EquippedSkin = data.EquippedSkin,
-		EquippedAura = data.EquippedAura,
-		OwnedWeapons = {},
-		OwnedSkins = {},
-		OwnedAuras = {},
-		Stats = {
-			TotalDestroyed = data.Stats.TotalDestroyed,
-			TotalEarnings = data.Stats.TotalEarnings,
-		},
-		ProcessedReceipts = copyReceipts,
-	}
+local function readQuests(value: any): { Types.QuestState }
+	local quests: { Types.QuestState } = {}
+	if type(value) ~= "table" then
+		return quests
+	end
+	for _, quest in ipairs(value) do
+		if #quests >= MAX_SAVED_QUESTS then
+			break
+		end
+		if
+			type(quest) == "table"
+			and type(quest.TemplateId) == "string"
+			and type(quest.Kind) == "string"
+			and type(quest.Title) == "string"
+			and (quest.ZoneId == nil or type(quest.ZoneId) == "string")
+			and readNumber(quest.Goal, 0) > 0
+		then
+			table.insert(quests, {
+				TemplateId = quest.TemplateId,
+				Kind = quest.Kind :: any,
+				Title = quest.Title,
+				ZoneId = quest.ZoneId,
+				Goal = quest.Goal,
+				Progress = readNumber(quest.Progress, 0),
+				Reward = readNumber(quest.Reward, 0),
+			})
+		end
+	end
+	return quests
+end
 
-	for k, v in data.OwnedWeapons do
-		copy.OwnedWeapons[k] = v
+-- Builds profile data from a stored table. Saves from before a field existed get its default.
+local function readPlayerData(stored: any): Types.PlayerData
+	local data = getDefaultData()
+	data.Dollars = readNumber(stored.Dollars, data.Dollars)
+	data.EquippedWeapon = readString(stored.EquippedWeapon, data.EquippedWeapon)
+	data.EquippedSkin = readString(stored.EquippedSkin, data.EquippedSkin)
+	data.EquippedAura = readString(stored.EquippedAura, data.EquippedAura)
+	readFlags(stored.OwnedWeapons, data.OwnedWeapons)
+	readFlags(stored.OwnedSkins, data.OwnedSkins)
+	readFlags(stored.OwnedAuras, data.OwnedAuras)
+	if type(stored.Stats) == "table" then
+		data.Stats.TotalDestroyed = readNumber(stored.Stats.TotalDestroyed, 0)
+		data.Stats.TotalEarnings = readNumber(stored.Stats.TotalEarnings, 0)
 	end
-	for k, v in data.OwnedSkins do
-		copy.OwnedSkins[k] = v
+	readFlags(stored.ProcessedReceipts, data.ProcessedReceipts :: { [string]: boolean })
+	data.Rebirths = math.floor(readNumber(stored.Rebirths, 0))
+	data.Quests = readQuests(stored.Quests)
+	if type(stored.Daily) == "table" then
+		data.Daily.LastClaim = readNumber(stored.Daily.LastClaim, 0)
+		data.Daily.Streak = math.floor(readNumber(stored.Daily.Streak, 0))
 	end
-	for k, v in data.OwnedAuras do
-		copy.OwnedAuras[k] = v
-	end
+	readFlags(stored.ZonesFound, data.ZonesFound)
 
-	return copy
+	-- Ensure starter items are owned
+	data.OwnedWeapons["sledgehammer"] = true
+	data.OwnedSkins["default"] = true
+	data.OwnedAuras["none"] = true
+	return data
 end
 
 local function retryOperation(userId: number, operationName: string, operation: () -> ...any): (boolean, any)
@@ -122,11 +263,190 @@ local function retryOperation(userId: number, operationName: string, operation: 
 	return false, nil
 end
 
-local function syncToClient(player: Player)
-	local data = sessionData[player.UserId]
-	if not data then
+local function acquireQueue(userId: number)
+	local waiting = queues[userId]
+	if not waiting then
+		queues[userId] = {}
 		return
 	end
+	table.insert(waiting, coroutine.running())
+	coroutine.yield()
+end
+
+local function releaseQueue(userId: number)
+	local waiting = queues[userId]
+	if not waiting then
+		return
+	end
+	local nextThread = table.remove(waiting, 1)
+	if nextThread then
+		task.spawn(nextThread)
+	else
+		queues[userId] = nil
+	end
+end
+
+-- Runs the job after every earlier job for this UserId has finished
+local function runQueued(userId: number, job: () -> boolean): boolean
+	acquireQueue(userId)
+	local ok, result = pcall(job)
+	releaseQueue(userId)
+	if not ok then
+		warn(string.format("[EconomyManager] Data job failed for UserId %d: %s", userId, tostring(result)))
+		return false
+	end
+	return result == true
+end
+
+local function dataKey(userId: number): string
+	return DATA_KEY_PREFIX .. tostring(userId)
+end
+
+local function notifyError(player: Player, message: string)
+	local notify = ReplicatedStorage:FindFirstChild(Constants.Remotes.NotifyMessage) :: RemoteEvent?
+	if notify then
+		notify:FireClient(player, message, "error")
+	end
+end
+
+local function isLockedElsewhere(record: any): boolean
+	local lock = record._Lock
+	return type(lock) == "table"
+		and lock.JobId ~= SERVER_ID
+		and type(lock.Time) == "number"
+		and os.time() - lock.Time < LOCK_STALE_SECONDS
+end
+
+-- Takes the lock and returns the stored record. "locked" means another server still holds it.
+local function claimRecord(ds: PlayerStore, userId: number, session: string): (string, any)
+	local status = "failed"
+	local claimed: any = nil
+	local success = retryOperation(userId, "UpdateAsync (load)", function()
+		ds:UpdateAsync(dataKey(userId), function(stored: any): any
+			-- The transform can run more than once, so every run sets the results again
+			status, claimed = "failed", nil
+			if stored ~= nil and type(stored) ~= "table" then
+				return nil
+			end
+			local record = if stored then stored else {}
+			if isLockedElsewhere(record) then
+				status = "locked"
+				return nil
+			end
+			record._Lock = { JobId = SERVER_ID, Time = os.time() }
+			record._Session = session
+			status, claimed = "ok", record
+			return record
+		end)
+	end)
+	if not success then
+		return "failed", nil
+	end
+	return status, claimed
+end
+
+-- Writes the data and refreshes the lock, or releases it. Refused if another load has claimed the record.
+local function writeRecord(
+	userId: number,
+	session: string,
+	data: Types.PlayerData,
+	release: boolean
+): (boolean, boolean)
+	local ds = playerDataStore
+	if not ds then
+		return false, false
+	end
+	local refused = false
+	local success = retryOperation(userId, "UpdateAsync (save)", function()
+		ds:UpdateAsync(dataKey(userId), function(stored: any): any
+			refused = type(stored) ~= "table" or stored._Session ~= session
+			if refused then
+				return nil
+			end
+			local record = deepCopyValue(data)
+			record._Session = session
+			-- Cleared on release, in case the data passed in carries the lock it was claimed with
+			record._Lock = if release then nil else { JobId = SERVER_ID, Time = os.time() }
+			return record
+		end)
+	end)
+	return success and not refused, success and refused
+end
+
+-- Another server has taken this record, so nothing more from this session can be saved
+local function loseLock(profile: Profile)
+	if profile.lockLost then
+		return
+	end
+	profile.lockLost = true
+	warn(string.format("[EconomyManager] Session lock lost for UserId %d", profile.player.UserId))
+	if profile.player:IsDescendantOf(Players) then
+		profile.player:Kick("Your data was opened on another server. Please rejoin.")
+	end
+end
+
+local function saveProfileData(profile: Profile, data: Types.PlayerData, release: boolean): boolean
+	local saved, lost = writeRecord(profile.player.UserId, profile.session, data, release)
+	if lost then
+		loseLock(profile)
+	end
+	return saved
+end
+
+local function writeProfile(profile: Profile): boolean
+	-- Read the data now, not when the save was requested, so a queued save is never stale
+	profile.saveQueued = false
+	local final = profile.finalRequested
+	profile.finalRequested = false
+
+	-- Unchanged profiles are still written by autosave, to keep the lock fresh
+	local version = profile.version
+	if profile.lockLost or (final and profile.finalVersion == version) then
+		return true
+	end
+
+	local success = saveProfileData(profile, deepCopyPlayerData(profile.data), final)
+	if success and final then
+		profile.finalVersion = version
+	end
+	return success
+end
+
+-- A final save (leave or shutdown) writes even if nothing is marked as changed
+local function requestSave(profile: Profile, final: boolean)
+	if final then
+		profile.finalRequested = true
+	end
+	if profile.saveQueued then
+		return
+	end
+	profile.saveQueued = true
+	task.spawn(runQueued, profile.player.UserId, function()
+		return writeProfile(profile)
+	end)
+end
+
+local function releaseProfile(profile: Profile)
+	local userId = profile.player.UserId
+	profiles[userId] = nil
+	profileReleasedEvent:Fire(userId, profile.data.Stats.TotalDestroyed)
+	requestSave(profile, true)
+end
+
+local function getProfile(player: Player): Profile?
+	local profile = profiles[player.UserId]
+	if profile and profile.player == player then
+		return profile
+	end
+	return nil
+end
+
+local function sendToClient(player: Player)
+	local profile = getProfile(player)
+	if not profile then
+		return
+	end
+	local data = profile.data
 
 	local syncRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.SyncInventory) :: RemoteEvent?
 	if syncRemote then
@@ -152,134 +472,168 @@ local function syncToClient(player: Player)
 	end
 end
 
-function EconomyManager.Init()
-	-- Create Leaderstats and load profile on player join
-	local function onPlayerAdded(player: Player)
-		local existingFolder = player:FindFirstChild("leaderstats")
-		local folder: Folder
-		if existingFolder and existingFolder:IsA("Folder") then
-			folder = existingFolder
-		else
-			folder = Instance.new("Folder")
-			folder.Name = "leaderstats"
-			folder.Parent = player
-		end
+-- Several changes in one frame reach the client as one sync
+local function syncToClient(player: Player)
+	if syncPending[player] then
+		return
+	end
+	syncPending[player] = true
+	task.defer(function()
+		syncPending[player] = nil
+		sendToClient(player)
+	end)
+end
 
-		local dollarsObj = folder:FindFirstChild("Dollars")
-		if not dollarsObj or not dollarsObj:IsA("IntValue") then
+local function createLeaderstats(player: Player)
+	local existingFolder = player:FindFirstChild("leaderstats")
+	local folder: Folder
+	if existingFolder and existingFolder:IsA("Folder") then
+		folder = existingFolder
+	else
+		folder = Instance.new("Folder")
+		folder.Name = "leaderstats"
+		folder.Parent = player
+	end
+
+	for _, name in { "Dollars", "Destroyed" } do
+		local value = folder:FindFirstChild(name)
+		if not value or not value:IsA("IntValue") then
 			local intVal = Instance.new("IntValue")
-			intVal.Name = "Dollars"
+			intVal.Name = name
 			intVal.Value = 0
 			intVal.Parent = folder
 		end
+	end
+end
 
-		local destroyedObj = folder:FindFirstChild("Destroyed")
-		if not destroyedObj or not destroyedObj:IsA("IntValue") then
-			local intVal = Instance.new("IntValue")
-			intVal.Name = "Destroyed"
-			intVal.Value = 0
-			intVal.Parent = folder
+local function loadProfile(player: Player)
+	if loading[player] or getProfile(player) then
+		return
+	end
+	loading[player] = true
+	createLeaderstats(player)
+
+	local ds = playerDataStore
+	if not ds then
+		warn(string.format("[EconomyManager] DataStore not available for UserId %d", player.UserId))
+		return
+	end
+
+	local userId = player.UserId
+	local stale = profiles[userId]
+	if stale then
+		releaseProfile(stale)
+	end
+
+	local function hasLeft(): boolean
+		return departed[player] == true or not player:IsDescendantOf(Players)
+	end
+
+	-- Queued, so a rejoin reads only after the previous session's last save has finished
+	local loaded = runQueued(userId, function(): boolean
+		local session = HttpService:GenerateGUID(false)
+		local deadline = os.clock() + LOAD_WAIT_SECONDS
+		local status, record = "failed", nil
+		while true do
+			if hasLeft() or closing then
+				return false
+			end
+			status, record = claimRecord(ds, userId, session)
+			-- A locked record is usually the last server still saving
+			if status ~= "locked" or os.clock() >= deadline then
+				break
+			end
+			task.wait(LOAD_RETRY_SECONDS)
 		end
 
-		local ds = playerDataStore
-		if not ds then
-			warn(string.format("[EconomyManager] DataStore not available for UserId %d", player.UserId))
-			return
+		-- Check if player left while loading yielded, and don't leave the record locked
+		if hasLeft() or closing then
+			if status == "ok" then
+				writeRecord(userId, session, record, true)
+			end
+			return false
 		end
 
-		local key = DATA_KEY_PREFIX .. tostring(player.UserId)
-		local success, result = retryOperation(player.UserId, "GetAsync", function()
-			return ds:GetAsync(key)
-		end)
-
-		-- Check if player left while loading yielded
-		if not player:IsDescendantOf(Players) then
-			return
-		end
-
-		if not success then
-			warn(
-				string.format(
-					"[EconomyManager] Profile load failed for UserId %d; profile will not save",
-					player.UserId
-				)
+		if status ~= "ok" then
+			warn(string.format("[EconomyManager] Profile load %s for UserId %d; profile will not save", status, userId))
+			notifyError(
+				player,
+				if status == "locked"
+					then "Your data is still open on another server. Please rejoin in a few minutes."
+					else "Your progress couldn't be loaded. Please rejoin."
 			)
-			return
+			return false
 		end
 
-		local loadedData: Types.PlayerData = getDefaultData()
-		if result and type(result) == "table" then
-			loadedData.Dollars = result.Dollars or loadedData.Dollars
-			loadedData.EquippedWeapon = result.EquippedWeapon or loadedData.EquippedWeapon
-			loadedData.EquippedSkin = result.EquippedSkin or loadedData.EquippedSkin
-			loadedData.EquippedAura = result.EquippedAura or loadedData.EquippedAura
-			if result.OwnedWeapons and type(result.OwnedWeapons) == "table" then
-				loadedData.OwnedWeapons = result.OwnedWeapons
-			end
-			if result.OwnedSkins and type(result.OwnedSkins) == "table" then
-				loadedData.OwnedSkins = result.OwnedSkins
-			end
-			if result.OwnedAuras and type(result.OwnedAuras) == "table" then
-				loadedData.OwnedAuras = result.OwnedAuras
-			end
-			if result.Stats and type(result.Stats) == "table" then
-				loadedData.Stats = result.Stats
-			end
-			if result.ProcessedReceipts and type(result.ProcessedReceipts) == "table" then
-				loadedData.ProcessedReceipts = result.ProcessedReceipts
-			else
-				loadedData.ProcessedReceipts = {}
-			end
-		end
+		local interval = Constants.Autosave.IntervalSeconds
+		profiles[userId] = {
+			player = player,
+			data = readPlayerData(record),
+			session = session,
+			lockLost = false,
+			version = 0,
+			finalVersion = -1,
+			saveQueued = false,
+			finalRequested = false,
+			-- Spread autosaves out across the interval
+			nextAutosave = os.clock() + interval * (0.5 + (userId % 60) / 120),
+		}
+		return true
+	end)
 
-		-- Ensure starter weapon is owned
-		loadedData.OwnedWeapons["sledgehammer"] = true
-
-		if not player:IsDescendantOf(Players) then
-			return
-		end
-
-		sessionData[player.UserId] = loadedData
-		loadedPlayers[player.UserId] = true
+	if loaded and getProfile(player) then
 		syncToClient(player)
 		profileLoadedEvent:Fire(player)
 	end
+end
 
-	local function onPlayerRemoving(player: Player)
-		local isLoaded = loadedPlayers[player.UserId] == true
-		local data = sessionData[player.UserId]
-		local ds = playerDataStore
-
-		if isLoaded and data and ds then
-			local key = DATA_KEY_PREFIX .. tostring(player.UserId)
-			retryOperation(player.UserId, "SetAsync", function()
-				ds:SetAsync(key, data)
-			end)
+local function runAutosave()
+	-- Stops at shutdown, so a released lock isn't taken again
+	while not closing do
+		task.wait(1)
+		if closing then
+			break
 		end
-
-		sessionData[player.UserId] = nil
-		loadedPlayers[player.UserId] = nil
+		local now = os.clock()
+		for _, profile in profiles do
+			if now >= profile.nextAutosave then
+				profile.nextAutosave = now + Constants.Autosave.IntervalSeconds
+				requestSave(profile, false)
+			end
+		end
 	end
+end
 
-	Players.PlayerAdded:Connect(onPlayerAdded)
-	Players.PlayerRemoving:Connect(onPlayerRemoving)
+function EconomyManager.Init()
+	Players.PlayerAdded:Connect(loadProfile)
+	Players.PlayerRemoving:Connect(function(player: Player)
+		departed[player] = true
+		local profile = getProfile(player)
+		if profile then
+			releaseProfile(profile)
+		end
+	end)
 
 	for _, player in Players:GetPlayers() do
-		task.spawn(onPlayerAdded, player)
+		task.spawn(loadProfile, player)
 	end
 
+	task.spawn(runAutosave)
+
 	game:BindToClose(function()
-		local ds = playerDataStore
-		if not ds then
-			return
+		closing = true
+		-- Each save runs on its own thread, so players save in parallel
+		for _, profile in profiles do
+			requestSave(profile, true)
 		end
-		for userId, data in sessionData do
-			if loadedPlayers[userId] == true then
-				local key = DATA_KEY_PREFIX .. tostring(userId)
-				retryOperation(userId, "SetAsync", function()
-					ds:SetAsync(key, data)
-				end)
-			end
+
+		-- Also waits for saves of players who already left
+		local deadline = os.clock() + SHUTDOWN_TIMEOUT
+		while next(queues) ~= nil and os.clock() < deadline do
+			task.wait(0.1)
+		end
+		if next(queues) ~= nil then
+			warn("[EconomyManager] Shutdown timed out with saves still pending")
 		end
 	end)
 
@@ -287,107 +641,132 @@ function EconomyManager.Init()
 end
 
 function EconomyManager.IsLoaded(player: Player): boolean
-	return loadedPlayers[player.UserId] == true and sessionData[player.UserId] ~= nil
+	return getProfile(player) ~= nil
 end
 
+-- The live table. After changing it directly, call Commit.
 function EconomyManager.GetPlayerData(player: Player): Types.PlayerData?
-	return sessionData[player.UserId]
+	local profile = getProfile(player)
+	return if profile then profile.data else nil
+end
+
+-- Marks the profile as changed and syncs the client
+function EconomyManager.Commit(player: Player)
+	local profile = getProfile(player)
+	if profile then
+		profile.version += 1
+		syncToClient(player)
+	end
 end
 
 function EconomyManager.AddDollars(player: Player, amount: number): boolean
-	local data = sessionData[player.UserId]
-	if not data or amount <= 0 then
+	local data = EconomyManager.GetPlayerData(player)
+	if not data or not (amount > 0 and amount < math.huge) then
 		return false
 	end
 
 	data.Dollars += amount
 	data.Stats.TotalEarnings += amount
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
+-- One attack's payout: parts destroyed and final dollars
+function EconomyManager.RecordDestruction(player: Player, count: number, dollars: number)
+	local data = EconomyManager.GetPlayerData(player)
+	if not data then
+		return
+	end
+	local parts = math.floor(readNumber(count, 0))
+	local earned = math.floor(readNumber(dollars, 0))
+	data.Stats.TotalDestroyed += parts
+	data.Dollars += earned
+	data.Stats.TotalEarnings += earned
+	EconomyManager.Commit(player)
+end
+
 function EconomyManager.SpendDollars(player: Player, amount: number): boolean
-	local data = sessionData[player.UserId]
-	if not data or data.Dollars < amount or amount < 0 then
+	local data = EconomyManager.GetPlayerData(player)
+	if not data or data.Dollars < amount or not (amount >= 0) then
 		return false
 	end
 
 	data.Dollars -= amount
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.RecordDestroyedObject(player: Player, count: number?)
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data then
 		return
 	end
 	data.Stats.TotalDestroyed += (count or 1)
-	syncToClient(player)
+	EconomyManager.Commit(player)
 end
 
 function EconomyManager.UnlockWeapon(player: Player, weaponId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data then
 		return false
 	end
 	data.OwnedWeapons[weaponId] = true
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.UnlockSkin(player: Player, skinId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data then
 		return false
 	end
 	data.OwnedSkins[skinId] = true
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.UnlockAura(player: Player, auraId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data then
 		return false
 	end
 	data.OwnedAuras[auraId] = true
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.EquipWeapon(player: Player, weaponId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.OwnedWeapons[weaponId] then
 		return false
 	end
 	data.EquippedWeapon = weaponId
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.EquipSkin(player: Player, skinId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.OwnedSkins[skinId] then
 		return false
 	end
 	data.EquippedSkin = skinId
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.EquipAura(player: Player, auraId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.OwnedAuras[auraId] then
 		return false
 	end
 	data.EquippedAura = auraId
-	syncToClient(player)
+	EconomyManager.Commit(player)
 	return true
 end
 
 function EconomyManager.HasProcessedReceipt(player: Player, purchaseId: string): boolean
-	local data = sessionData[player.UserId]
+	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.ProcessedReceipts then
 		return false
 	end
@@ -403,7 +782,9 @@ function EconomyManager.SaveRobuxPurchase(
 	purchaseId: string,
 	applyGrant: (data: Types.PlayerData) -> boolean
 ): boolean
-	if not EconomyManager.IsLoaded(player) then
+	local profile = getProfile(player)
+	-- A purchase during shutdown would take the lock again after the final save released it
+	if not profile or closing then
 		warn(
 			string.format(
 				"[EconomyManager] Cannot save Robux purchase: profile not loaded for UserId %d",
@@ -418,33 +799,12 @@ function EconomyManager.SaveRobuxPurchase(
 	end
 	inFlightPurchases[purchaseId] = true
 
-	local success: boolean, result: any = pcall(function(): boolean
-		local data = sessionData[player.UserId]
-		if not data then
-			warn(
-				string.format(
-					"[EconomyManager] Cannot save Robux purchase: no session data for UserId %d",
-					player.UserId
-				)
-			)
-			return false
-		end
-
-		local ds = playerDataStore
-		if not ds then
-			warn(
-				string.format(
-					"[EconomyManager] Cannot save Robux purchase: DataStore unavailable for UserId %d",
-					player.UserId
-				)
-			)
-			return false
-		end
-
-		local copy = deepCopyPlayerData(data)
-		local grantOk = applyGrant(copy)
-		if not grantOk then
-			warn(string.format("[EconomyManager] Grant failed for UserId %d, purchaseId %s", player.UserId, purchaseId))
+	local userId = player.UserId
+	-- Queued behind earlier saves, and ahead of any later one (including the leave save)
+	local success = runQueued(userId, function(): boolean
+		local copy = deepCopyPlayerData(profile.data)
+		if not applyGrant(copy) then
+			warn(string.format("[EconomyManager] Grant failed for UserId %d, purchaseId %s", userId, purchaseId))
 			return false
 		end
 
@@ -452,49 +812,30 @@ function EconomyManager.SaveRobuxPurchase(
 		copyReceipts[purchaseId] = true
 		copy.ProcessedReceipts = copyReceipts
 
-		local key = DATA_KEY_PREFIX .. tostring(player.UserId)
-		local saveSuccess = retryOperation(player.UserId, "SetAsync", function()
-			ds:SetAsync(key, copy)
-		end)
-
-		if not saveSuccess then
+		if not saveProfileData(profile, copy, false) then
 			warn(
 				string.format(
 					"[EconomyManager] Failed to save Robux purchase %s for UserId %d after retries",
 					purchaseId,
-					player.UserId
+					userId
 				)
 			)
 			return false
 		end
 
-		-- R2: Apply grant to live profile without replacing sessionData
-		local liveData = sessionData[player.UserId]
-		if liveData then
-			applyGrant(liveData)
-			local liveReceipts: { [string]: boolean } = liveData.ProcessedReceipts or {}
-			liveReceipts[purchaseId] = true
-			liveData.ProcessedReceipts = liveReceipts
-			syncToClient(player)
-		end
-
+		-- R2: Apply grant to live profile without replacing it. This also runs if the player has left,
+		-- so the queued leave save keeps the grant.
+		applyGrant(profile.data)
+		local liveReceipts: { [string]: boolean } = profile.data.ProcessedReceipts or {}
+		liveReceipts[purchaseId] = true
+		profile.data.ProcessedReceipts = liveReceipts
+		profile.version += 1
+		syncToClient(player)
 		return true
 	end)
 
 	inFlightPurchases[purchaseId] = nil
-
-	if not success then
-		warn(
-			string.format(
-				"[EconomyManager] Unexpected error during SaveRobuxPurchase for %s: %s",
-				purchaseId,
-				tostring(result)
-			)
-		)
-		return false
-	end
-
-	return result == true
+	return success
 end
 
 return EconomyManager

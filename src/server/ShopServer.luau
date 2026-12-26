@@ -7,14 +7,67 @@ local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 local ShopData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ShopData"))
 local EconomyManager = require(script.Parent.EconomyManager)
+local WeaponModels = require(script.Parent.WeaponModels)
 
 local ShopServer = {}
 
+-- Waits between ownership checks after a game pass purchase, about 60 s in total.
+-- UserOwnsGamePassAsync can keep returning a cached false for a while.
+local PASS_CHECK_DELAYS = { 0, 2, 3, 5, 8, 12, 15, 15 }
+-- Passes being confirmed; true if the player was told about it
+local pendingPasses: { [Player]: { [number]: boolean } } = {}
+
+-- Requests per second and burst size for each client remote
+local RATE_LIMITS = {
+	Buy = { Rate = 3, Burst = 5 },
+	Equip = { Rate = 5, Burst = 8 },
+	CheckPass = { Rate = 0.5, Burst = 5 },
+}
+
+local buckets: { [Player]: { [string]: { Tokens: number, Last: number } } } = {}
+
+local function allow(player: Player, action: "Buy" | "Equip" | "CheckPass"): boolean
+	-- A request can arrive after the player has left; don't recreate their entry
+	if not player:IsDescendantOf(Players) then
+		return false
+	end
+	local limit = RATE_LIMITS[action]
+	local now = os.clock()
+	local playerBuckets = buckets[player]
+	if not playerBuckets then
+		playerBuckets = {}
+		buckets[player] = playerBuckets
+	end
+	local bucket = playerBuckets[action]
+	if not bucket then
+		bucket = { Tokens = limit.Burst, Last = now }
+		playerBuckets[action] = bucket
+	end
+	bucket.Tokens = math.min(limit.Burst, bucket.Tokens + (now - bucket.Last) * limit.Rate)
+	bucket.Last = now
+	if bucket.Tokens < 1 then
+		return false
+	end
+	bucket.Tokens -= 1
+	return true
+end
+
 function ShopServer.Init()
+	Players.PlayerRemoving:Connect(function(player: Player)
+		buckets[player] = nil
+		pendingPasses[player] = nil
+	end)
+
 	-- Handle In-Game Currency purchases via RemoteFunction
 	local buyRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.BuyItem) :: RemoteFunction?
 	if buyRemote then
-		buyRemote.OnServerInvoke = function(player: Player, itemCategory: string, itemId: string)
+		buyRemote.OnServerInvoke = function(player: Player, itemCategory: unknown, itemId: unknown)
+			if not allow(player, "Buy") then
+				return { Success = false, Message = "Please slow down." }
+			end
+			if type(itemCategory) ~= "string" or type(itemId) ~= "string" then
+				return { Success = false, Message = "Invalid request." }
+			end
 			return ShopServer.ProcessPurchase(player, itemCategory, itemId)
 		end
 	end
@@ -22,7 +75,13 @@ function ShopServer.Init()
 	-- Handle Equip requests via RemoteEvent
 	local equipRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.EquipItem) :: RemoteEvent?
 	if equipRemote then
-		equipRemote.OnServerEvent:Connect(function(player: Player, itemCategory: string, itemId: string)
+		equipRemote.OnServerEvent:Connect(function(player: Player, itemCategory: unknown, itemId: unknown)
+			if not allow(player, "Equip") then
+				return
+			end
+			if type(itemCategory) ~= "string" or type(itemId) ~= "string" then
+				return
+			end
 			ShopServer.ProcessEquip(player, itemCategory, itemId)
 		end)
 	end
@@ -78,8 +137,9 @@ function ShopServer.Init()
 	-- MarketplaceService PromptGamePassPurchaseFinished for game pass purchases
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(
 		function(player: Player, passId: number, wasPurchased: boolean)
+			-- This event alone proves nothing, so ownership is always checked
 			if wasPurchased then
-				ShopServer.GrantGamePass(player, passId)
+				ShopServer.ConfirmGamePass(player, passId, true)
 			end
 		end
 	)
@@ -87,11 +147,15 @@ function ShopServer.Init()
 	-- Handle CheckGamePass RemoteEvent from client
 	local checkPassRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.CheckGamePass) :: RemoteEvent?
 	if checkPassRemote then
-		checkPassRemote.OnServerEvent:Connect(function(player: Player, passId: any)
-			if typeof(passId) ~= "number" then
+		checkPassRemote.OnServerEvent:Connect(function(player: Player, passId: unknown)
+			if not allow(player, "CheckPass") then
 				return
 			end
-			ShopServer.GrantGamePass(player, passId)
+			-- Rejects NaN, infinities and fractions
+			if type(passId) ~= "number" or passId % 1 ~= 0 or passId <= 0 then
+				return
+			end
+			ShopServer.ConfirmGamePass(player, passId, false)
 		end)
 	end
 
@@ -305,6 +369,55 @@ function ShopServer.GrantGamePass(player: Player, passId: number): boolean
 	return true
 end
 
+local function notify(player: Player, message: string, kind: "info" | "success" | "error")
+	local remote = ReplicatedStorage:FindFirstChild(Constants.Remotes.NotifyMessage) :: RemoteEvent?
+	if remote then
+		remote:FireClient(player, message, kind)
+	end
+end
+
+-- Checks ownership until it is confirmed or time runs out. One loop per player and pass.
+function ShopServer.ConfirmGamePass(player: Player, passId: number, announce: boolean)
+	if not player:IsDescendantOf(Players) or not findItemByGamePassId(passId) then
+		return
+	end
+	local pending = pendingPasses[player]
+	if not pending then
+		pending = {}
+		pendingPasses[player] = pending
+	end
+	local running = pending[passId] ~= nil
+	if announce and not pending[passId] then
+		notify(player, "Confirming your purchase...", "info")
+	end
+	pending[passId] = pending[passId] or announce
+	if running then
+		return
+	end
+
+	task.spawn(function()
+		local granted = false
+		for _, delaySeconds in PASS_CHECK_DELAYS do
+			task.wait(delaySeconds)
+			if not player:IsDescendantOf(Players) then
+				return
+			end
+			if ShopServer.GrantGamePass(player, passId) then
+				granted = true
+				break
+			end
+		end
+		if pending[passId] then
+			if granted then
+				notify(player, "Purchase confirmed!", "success")
+			else
+				notify(player, "Your purchase isn't confirmed yet. Rejoin in a few minutes to receive it.", "info")
+			end
+		end
+		pending[passId] = nil
+	end)
+end
+
 function ShopServer.SyncGamePasses(player: Player)
 	task.spawn(function()
 		local passItems = {}
@@ -406,61 +519,45 @@ function ShopServer.GivePlayerWeaponTool(player: Player, weaponId: string)
 	local skinId = if playerData then playerData.EquippedSkin else "default"
 	local skin = ShopData.Skins[skinId] or ShopData.Skins["default"]
 
-	-- Remove existing weapons from backpack & character
+	-- Remove existing weapons from backpack & character, noting whether one was in hand
+	local wasHeld = false
 	for _, item in backpack:GetChildren() do
 		if item:IsA("Tool") and item:GetAttribute("IsDestructionWeapon") then
+			wasHeld = wasHeld or item:GetAttribute("EquipPending") == true
 			item:Destroy()
 		end
 	end
 	if char then
 		for _, item in char:GetChildren() do
 			if item:IsA("Tool") and item:GetAttribute("IsDestructionWeapon") then
+				wasHeld = true
 				item:Destroy()
 			end
 		end
 	end
 
-	-- Create procedural weapon Tool
-	local tool = Instance.new("Tool")
+	local tool = WeaponModels.Build(weapon, skin)
 	tool.Name = weapon.Name
-	tool.RequiresHandle = true
 	tool.CanBeDropped = false
 	tool:SetAttribute("IsDestructionWeapon", true)
-	tool:SetAttribute("WeaponId", weaponId)
+	tool:SetAttribute("WeaponId", weapon.Id)
 	tool:SetAttribute("Damage", weapon.Damage)
 	tool:SetAttribute("Radius", weapon.Radius)
 	tool:SetAttribute("Cooldown", weapon.Cooldown)
-
-	-- Handle part (Grip shaft)
-	local handle = Instance.new("Part")
-	handle.Name = "Handle"
-	handle.Size = Vector3.new(0.6, 3.8, 0.6)
-	handle.Color = Color3.fromRGB(110, 70, 40) -- Sturdy oak shaft
-	handle.Material = Enum.Material.Wood
-	handle.CanCollide = false
-	handle.Massless = true
-	handle.Parent = tool
-
-	-- Hammer Head (Weld to Handle)
-	local head = Instance.new("Part")
-	head.Name = "HammerHead"
-	head.Size = Vector3.new(2.2, 1.2, 1.2)
-	head.Color = if skin.Id ~= "default" then skin.Color else (weapon.ModelColor or Color3.fromRGB(90, 90, 95))
-	head.Material = if skin.Id ~= "default" then skin.Material else (weapon.HeadMaterial or Enum.Material.Metal)
-	head.CanCollide = false
-	head.Massless = true
-	head.CFrame = handle.CFrame * CFrame.new(0, 1.6, 0)
-	head.Parent = tool
-
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = handle
-	weld.Part1 = head
-	weld.Parent = handle
-
-	-- Grip CFrame adjustment so player holds handle properly
-	tool.Grip = CFrame.new(0, -1.2, 0) * CFrame.Angles(0, math.rad(90), 0)
-
+	tool:SetAttribute("AimMode", weapon.AimMode)
 	tool.Parent = backpack
+
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if wasHeld and humanoid then
+		-- Deferred so callers that look in the Backpack straight afterwards still find it
+		tool:SetAttribute("EquipPending", true)
+		task.defer(function()
+			if tool.Parent == backpack and humanoid.Health > 0 then
+				tool:SetAttribute("EquipPending", nil)
+				humanoid:EquipTool(tool)
+			end
+		end)
+	end
 end
 
 function ShopServer.ApplyAura(player: Player, auraId: string)

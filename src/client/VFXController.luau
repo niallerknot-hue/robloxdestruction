@@ -9,6 +9,7 @@ local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 local SoundController = require(script.Parent.SoundController)
+local Strikes = require(script.Parent.Strikes)
 
 local POOL_SIZE = 24
 local MAX_FLOATING_TEXTS = 8
@@ -96,27 +97,15 @@ local function burst(position: Vector3, color: Color3, material: Enum.Material, 
 	puff.Chips.Color = ColorSequence.new(chipColor:Lerp(Color3.new(0, 0, 0), if glassy then 0 else 0.15))
 	puff.Dust.Color = ColorSequence.new(color:Lerp(Color3.fromRGB(190, 180, 165), 0.5))
 
-	local scale = math.clamp(math.sqrt(count), 1, 4)
+	-- A count of 0 is a strike that broke nothing: a small chip puff
+	local scale = if count > 0 then math.clamp(math.sqrt(count), 1, 4) else 0.45
 	puff.Chips:Emit(math.floor(7 * scale))
 	if not glassy and not metal then
 		puff.Dust:Emit(math.floor((if wood then 3 else 6) * scale))
 	end
 end
 
-local function hitSound(material: Enum.Material): string
-	if material == Enum.Material.Wood or material == Enum.Material.WoodPlanks or material == Enum.Material.Grass then
-		return "WoodHit"
-	elseif material == Enum.Material.Glass then
-		return "GlassBreak"
-	elseif
-		material == Enum.Material.Metal
-		or material == Enum.Material.DiamondPlate
-		or material == Enum.Material.CorrodedMetal
-	then
-		return "MetalHit"
-	end
-	return "StoneHit"
-end
+VFXController.Puff = burst
 
 -- Shakes through Humanoid.CameraOffset, which always returns to zero, so the camera cannot drift
 function VFXController.Shake(strength: number, duration: number)
@@ -152,8 +141,10 @@ function VFXController.Tracer(from: Vector3, to: Vector3, color: Color3)
 		:Play()
 	local shot = effectPart(Vector3.one * 0.9, CFrame.new(from), color, 0)
 	shot.Shape = Enum.PartType.Ball
-	TweenService:Create(shot, TweenInfo.new(0.12, Enum.EasingStyle.Linear), { CFrame = CFrame.new(to) }):Play()
-	task.delay(0.13, function()
+	TweenService
+		:Create(shot, TweenInfo.new(Strikes.TracerSeconds, Enum.EasingStyle.Linear), { CFrame = CFrame.new(to) })
+		:Play()
+	task.delay(Strikes.TracerSeconds + 0.01, function()
 		shot:Destroy()
 	end)
 	task.delay(0.3, function()
@@ -161,7 +152,7 @@ function VFXController.Tracer(from: Vector3, to: Vector3, color: Color3)
 	end)
 end
 
-local function explosion(position: Vector3, color: Color3, radius: number)
+local function explosion(position: Vector3, color: Color3, radius: number, sound: string, userId: number?)
 	local wave = effectPart(Vector3.one * 2, CFrame.new(position), color, 0.3)
 	wave.Shape = Enum.PartType.Ball
 	local light = Instance.new("PointLight")
@@ -178,7 +169,11 @@ local function explosion(position: Vector3, color: Color3, radius: number)
 
 	burst(position, color, Enum.Material.Metal, 16)
 	burst(position, Color3.fromRGB(80, 70, 65), Enum.Material.Slate, 16)
-	SoundController.Play("Explosion", position)
+	SoundController.Play(sound, position, {
+		Source = tostring(userId),
+		Own = userId == Players.LocalPlayer.UserId,
+		Strike = true,
+	})
 
 	local camera = workspace.CurrentCamera
 	if camera then
@@ -189,22 +184,57 @@ local function explosion(position: Vector3, color: Color3, radius: number)
 	end
 end
 
--- The FX event does not say who attacked, so use the nearest other player holding that weapon
-local function otherShooter(weaponId: string, hitPosition: Vector3): Vector3?
-	local best: Vector3? = nil
-	local bestDistance = Constants.Combat.LauncherReach + Constants.Combat.LauncherServerSlack
-	for _, other in Players:GetPlayers() do
-		local character = other ~= Players.LocalPlayer and other.Character
-		local tool = character and character:FindFirstChildOfClass("Tool")
-		local handle = tool and tool:FindFirstChild("Handle")
-		if tool and handle and handle:IsA("BasePart") and tool:GetAttribute("WeaponId") == weaponId then
-			local distance = (handle.Position - hitPosition).Magnitude
-			if distance < bestDistance then
-				best, bestDistance = handle.Position, distance
-			end
+-- Where another player's tracer starts: the weapon they are holding. Our own is drawn when we fire.
+local function shooterPosition(weaponId: string, attackerUserId: number?): Vector3?
+	local attacker = attackerUserId and Players:GetPlayerByUserId(attackerUserId)
+	if not attacker or attacker == Players.LocalPlayer then
+		return nil
+	end
+	local character = attacker.Character
+	local tool = character and character:FindFirstChildOfClass("Tool")
+	if not tool or tool:GetAttribute("WeaponId") ~= weaponId then
+		return nil
+	end
+	local handle = tool:FindFirstChild("Handle")
+	return if handle and handle:IsA("BasePart") then handle.Position else nil
+end
+
+-- Where a siege shot comes down, whether or not anything breaks. Radius is the engine's blast radius.
+function VFXController.Impact(position: Vector3, radius: number, heavy: boolean, sound: string?, userId: number?)
+	local stone = Color3.fromRGB(125, 112, 96)
+	burst(position, stone, Enum.Material.Slate, math.ceil(radius / 2))
+	if heavy then
+		for index = 1, 4 do
+			local angle = index * math.pi / 2
+			local offset = Vector3.new(math.cos(angle), 0.1, math.sin(angle)) * radius * 0.4
+			burst(position + offset, stone, Enum.Material.Slate, math.ceil(radius / 3))
+		end
+
+		local wave = effectPart(Vector3.one * 2, CFrame.new(position), Color3.fromRGB(215, 195, 160), 0.45)
+		wave.Shape = Enum.PartType.Ball
+		wave.Material = Enum.Material.SmoothPlastic
+		local info = TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(wave, info, { Size = Vector3.one * radius * 1.5, Transparency = 1 }):Play()
+		task.delay(0.45, function()
+			wave:Destroy()
+		end)
+	end
+	if sound then
+		SoundController.Play(sound, position, {
+			Volume = math.clamp(radius / 18, 0.7, 1.5),
+			Source = tostring(userId),
+			Own = userId == Players.LocalPlayer.UserId,
+			Strike = true,
+		})
+	end
+
+	local camera = workspace.CurrentCamera
+	if camera and heavy then
+		local closeness = 1 - (camera.CFrame.Position - position).Magnitude / (SHAKE_RANGE + radius * 2)
+		if closeness > 0 then
+			VFXController.Shake(closeness * math.clamp(radius / 28, 0.3, 1), 0.45)
 		end
 	end
-	return best
 end
 
 local function floatingText(position: Vector3, text: string, color: Color3)
@@ -241,29 +271,75 @@ local function floatingText(position: Vector3, text: string, color: Color3)
 	end)
 end
 
-local function onDestructionFx(events: { Types.DestructionFxEvent }, hitPosition: Vector3, weaponId: string)
-	local played: { [string]: boolean } = {}
+-- The material of the entry closest to the hit, which is what the weapon struck
+local function struckMaterial(events: { Types.DestructionFxEvent }, hitPosition: Vector3): Enum.Material?
+	local best: Enum.Material? = nil
+	local bestDistance = math.huge
 	for _, event in events do
-		burst(event.Position, event.Color, event.Material, event.Count)
-		local sound = hitSound(event.Material)
-		if not played[sound] then
-			played[sound] = true
-			SoundController.Play(sound, event.Position)
+		local distance = (event.Position - hitPosition).Magnitude
+		if distance < bestDistance then
+			best, bestDistance = event.Material, distance
+		end
+	end
+	return best
+end
+
+local function onDestructionFx(
+	events: { Types.DestructionFxEvent },
+	hitPosition: Vector3,
+	weaponId: string,
+	attackerUserId: number?
+)
+	local weapon = WeaponData[weaponId]
+	local ranged = weapon ~= nil and weapon.AimMode == "Mouse"
+	local melee = weapon ~= nil and not ranged
+	local own = attackerUserId == Players.LocalPlayer.UserId
+	-- Melee replies are matched to their swing by position; shots and the ram only by weapon
+	local swing = if own then Strikes.Claim(weaponId, hitPosition, not melee) else nil
+
+	local function show()
+		for _, event in events do
+			if not (event.Count == 0 and swing and swing.Puffed) then
+				burst(event.Position, event.Color, event.Material, event.Count)
+			end
+		end
+		-- Siege strikes are heard from the projectile or the ram, and our own swing has usually struck already
+		local material = struckMaterial(events, hitPosition)
+		if melee and material and not (swing and swing.Struck) then
+			Strikes.PlayStrike(material, hitPosition, attackerUserId, weaponId)
+			if swing then
+				swing.Struck = true
+			end
+		end
+		Strikes.PlayBreaks(events, hitPosition, attackerUserId)
+
+		if weapon and ranged then
+			local plasma = weaponId == "plasma_annihilator"
+			local color = if plasma
+				then weapon.ModelColor or Color3.fromRGB(0, 180, 255)
+				else Color3.fromRGB(255, 140, 40)
+			local sound = if plasma then "PlasmaImpact" else "Explosion"
+			explosion(hitPosition, color, weapon.Radius, sound, attackerUserId)
+			-- Siege engine ids are not in WeaponData, so they never reach here
+			local from = shooterPosition(weaponId, attackerUserId)
+			if from then
+				VFXController.Tracer(from, hitPosition, color)
+				SoundController.Play(Strikes.SwingSounds[weaponId], from, { Source = tostring(attackerUserId) })
+			end
 		end
 	end
 
-	local weapon = WeaponData[weaponId]
-	if weapon and weapon.AimMode == "Mouse" then
-		local color = weapon.ModelColor or Color3.fromRGB(255, 140, 40)
-		if weaponId == "dynamite_launcher" then
-			color = Color3.fromRGB(255, 140, 40)
-		end
-		explosion(hitPosition, color, weapon.Radius)
-		-- Our own tracer is drawn when we fire, so only draw other players' here
-		local from = otherShooter(weaponId, hitPosition)
-		if from then
-			VFXController.Tracer(from, hitPosition, color)
-		end
+	-- Nothing of our own attack shows before the weapon lands. Another ram's waits for its log.
+	local delay = 0
+	if swing then
+		delay = swing.ContactAt - os.clock()
+	elseif weaponId == "battering_ram" then
+		delay = Strikes.RamContact
+	end
+	if delay > 0 then
+		task.delay(delay, show)
+	else
+		show()
 	end
 end
 

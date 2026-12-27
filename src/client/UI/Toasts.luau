@@ -10,10 +10,12 @@ local Theme = require(script.Parent.Theme)
 
 local MAX_TOASTS = 3
 local LIFETIME = 3
+local DEFAULT_OFFSET = 78 -- above the hotbar
 
 local Toasts = {}
 
 local holder: Frame
+local bottomOffset = DEFAULT_OFFSET
 local order = 0
 local recent: { [string]: number } = {}
 
@@ -63,6 +65,14 @@ function Toasts.Show(message: string, kind: string?)
 	end)
 end
 
+-- Stacks the toasts this far above the bottom of the screen; nil puts them back above the hotbar
+function Toasts.SetBottom(offset: number?)
+	bottomOffset = offset or DEFAULT_OFFSET
+	if holder then
+		holder.Position = UDim2.new(0.5, 0, 1, -bottomOffset)
+	end
+end
+
 function Toasts.Init()
 	local screen = Instance.new("ScreenGui")
 	screen.Name = "GameToasts"
@@ -73,7 +83,7 @@ function Toasts.Init()
 	holder = Instance.new("Frame")
 	holder.BackgroundTransparency = 1
 	holder.AnchorPoint = Vector2.new(0.5, 1)
-	holder.Position = UDim2.new(0.5, 0, 1, -78)
+	holder.Position = UDim2.new(0.5, 0, 1, -bottomOffset)
 	holder.Size = UDim2.fromOffset(300, 136)
 	holder.Parent = screen
 	local layout = Instance.new("UIListLayout")

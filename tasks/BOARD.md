@@ -22,3 +22,8 @@ Statuses: `todo`, `in-progress`, `review`, `done`, `rejected`.
 | 017 | [Progression: combos, contracts, rebirths, daily rewards, events](tasks/016-expansion.md) | review | [Report 016](reports/016-expansion.md) |
 | 018 | [Client: HUD, store, effects, sound, lighting, weapon models](tasks/016-expansion.md) | review | [Report 016](reports/016-expansion.md) |
 | 012 | Detail pass: textures, props and lighting (planned) | todo | Not yet written |
+| 019 | [Siege engines rented by the minute](tasks/019-siege-and-second-pass.md) | review | [Report 019](reports/019-siege-and-second-pass.md) |
+| 020 | [Second pass: review fixes and map polish](tasks/019-siege-and-second-pass.md) | review | [Report 019](reports/019-siege-and-second-pass.md) |
+| 021 | [Great castle with courtyards and walls](tasks/021-great-castle.md) | review | [Report 021](reports/021-great-castle.md) |
+| 022 | [Sound effects and timing](tasks/022-sound-effects.md) | review | [Report 022](reports/022-sound-effects.md) |
+| 023 | [Railway and hot air balloon](tasks/023-railway-and-balloon.md) | review | [report](reports/023-railway-and-balloon.md) |

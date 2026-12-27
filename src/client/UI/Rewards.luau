@@ -1,5 +1,6 @@
 --!strict
 -- Daily reward and rebirth.
+local GuiService = game:GetService("GuiService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
@@ -18,6 +19,7 @@ local busy = false
 local confirmUntil = 0
 local dailyLabel: TextLabel? = nil
 local dailyShownReady = true
+local focus = "Daily" -- which half the player asked for: "Daily" or "Rebirth"
 
 local function now(): number
 	return workspace:GetServerTimeNow()
@@ -87,7 +89,7 @@ local function dailyText(): (string, boolean)
 	return description, waiting == nil or waiting <= 0
 end
 
-local function dailyCard()
+local function dailyCard(): Frame
 	local description, ready = dailyText()
 
 	local card = Theme.card(list, {
@@ -109,11 +111,13 @@ local function dailyCard()
 	local label = card:FindFirstChild("Description")
 	dailyLabel = if label and label:IsA("TextLabel") then label else nil
 	dailyShownReady = ready
+	return card
 end
 
 local function populate()
+	local scroll = list.CanvasPosition
 	local restoreSelection = Panel.clear(list)
-	dailyCard()
+	local daily = dailyCard()
 
 	local data = State.Data
 	local rebirths = data and data.Rebirths or 0
@@ -146,15 +150,44 @@ local function populate()
 		},
 	})
 	card.LayoutOrder = 2
+	Theme.stroke(if focus == "Daily" then daily else card, Theme.Gold, 3)
 	restoreSelection()
+	list.CanvasPosition = scroll
 end
 
-function Rewards.Toggle()
-	if panel.IsOpen() then
+-- Brings the half that was asked for into view. Card positions are only known a frame after building.
+local function showFocus()
+	task.spawn(function()
+		task.wait()
+		if not panel.IsOpen() then
+			return
+		end
+		for _, child in list:GetChildren() do
+			if child:IsA("Frame") and child.LayoutOrder == (if focus == "Daily" then 1 else 2) then
+				local offset = child.AbsolutePosition.Y - list.AbsolutePosition.Y
+				list.CanvasPosition = Vector2.new(0, math.max(list.CanvasPosition.Y + offset - 4, 0))
+				local button = child:FindFirstChildWhichIsA("TextButton")
+				if GuiService.SelectedObject and button and button.Selectable then
+					GuiService.SelectedObject = button
+				end
+			end
+		end
+	end)
+end
+
+-- Both HUD buttons open this panel; each closes it again if its half is already the one shown
+function Rewards.Toggle(which: "Daily" | "Rebirth")
+	if panel.IsOpen() and focus == which then
 		panel.Close()
+		return
+	end
+	focus = which
+	if panel.IsOpen() then
+		populate()
 	else
 		panel.Open()
 	end
+	showFocus()
 end
 
 function Rewards.Init()

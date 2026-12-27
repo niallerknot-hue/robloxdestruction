@@ -301,14 +301,15 @@ local function buildSquare(parent: Instance)
 		return PartBuilder.Structure(folder, id, name, ZONE, PAVING_TOP, 30)
 	end
 
+	-- The north-east of the square is left open, so siege engines can drive in from the castle road
 	local spots = {
-		{ 390, -18 },
-		{ 400, -19 },
-		{ 410, -19 },
-		{ 420, -18 },
+		{ 388.5, -18 },
+		{ 395.7, -19 },
+		{ 402.9, -19 },
+		{ 388, 4 },
 		{ 390, 10 },
-		{ 400, 11 },
-		{ 410, 11 },
+		{ 400, 10.5 },
+		{ 410, 10.5 },
 		{ 420, 10 },
 		{ 388, -4 },
 		{ 422, -4 },
@@ -316,7 +317,7 @@ local function buildSquare(parent: Instance)
 	for i, spot in spots do
 		-- Each stall's counter faces the market cross
 		local yaw = 0
-		if spot[2] == SQUARE_Z then
+		if math.abs(spot[2] - SQUARE_Z) <= 8 then
 			yaw = if spot[1] < SQUARE_X then 90 else -90
 		elseif spot[2] > SQUARE_Z then
 			yaw = 180
@@ -353,12 +354,12 @@ local function buildSquare(parent: Instance)
 	)
 
 	for i, x in { 384.5, 425.5 } do
-		for j, z in { -22, -11, 14 } do
+		for j, z in { -22, -8.5, 14 } do
 			local lamp = structure(string.format("market_lantern_%d_%d", i, j), "Market Lantern")
 			PartBuilder.LanternPost(lamp, CFrame.new(x, PAVING_TOP, z), 8)
 		end
 	end
-	for i, spot in { { 385, 5, 0 }, { 425, 5, -15 }, { 415, -12, 95 } } do
+	for i, spot in { { 395, -11, 95 }, { 414, 3, -15 }, { 398, 3, 95 } } do
 		local cf = CFrame.new(spot[1], PAVING_TOP, spot[2]) * CFrame.Angles(0, math.rad(spot[3]), 0)
 		local load = if i == 2 then Color3.fromRGB(180, 160, 120) else Color3.fromRGB(212, 176, 80)
 		buildCart(structure("market_cart_" .. i, "Market Cart"), cf, load)

@@ -7,7 +7,11 @@ local UserInputService = game:GetService("UserInputService")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
+local SiegeController = require(script.Parent.SiegeController)
+local SiegeState = require(script.Parent.SiegeState)
 local SoundController = require(script.Parent.SoundController)
+local Strikes = require(script.Parent.Strikes)
+local VehicleState = require(script.Parent.VehicleState)
 local VFXController = require(script.Parent.VFXController)
 
 local DEFAULT_COOLDOWN = 0.65
@@ -30,6 +34,7 @@ local swingTween: Tween? = nil
 local swingWeld: Weld? = nil
 local swingBase = CFrame.identity
 local swingToken = 0
+local loopToken = 0
 
 local touchButton: TextButton
 local crosshair: Frame
@@ -58,6 +63,28 @@ local function gripWeld(character: Model): Weld?
 	return nil
 end
 
+-- The jackhammer and chainsaws run while attacking, and fade out when the attacks stop
+local function stopWeaponLoop()
+	loopToken += 1
+	SoundController.StopLoop("weapon")
+end
+
+local function playWeaponSound(weaponId: string, root: BasePart, cooldown: number)
+	local loop = Strikes.LoopSounds[weaponId]
+	if not loop then
+		SoundController.Play(Strikes.SwingSounds[weaponId] or "SwingSledge", nil, { Own = true })
+		return
+	end
+	SoundController.StartLoop("weapon", loop, root)
+	loopToken += 1
+	local token = loopToken
+	task.delay(cooldown + 0.15, function()
+		if token == loopToken then
+			stopWeaponLoop()
+		end
+	end)
+end
+
 local function playSwing(character: Model, tool: Tool, ranged: boolean, cooldown: number)
 	-- The default Animate script reads this value and plays the arm slash
 	if not ranged then
@@ -75,14 +102,14 @@ local function playSwing(character: Model, tool: Tool, ranged: boolean, cooldown
 	swingWeld = weld
 	swingBase = weld.C1
 	local token = swingToken
-	local length = math.min(cooldown, 0.45)
+	local length = Strikes.SwingLength(cooldown)
 
 	-- C1 is relative to the handle, so post-multiplying rotates the weapon about the hand
 	local windUp = if ranged then CFrame.identity else CFrame.Angles(0, 0, math.rad(-35))
 	local strike = if ranged then CFrame.new(0, 0, -0.5) else CFrame.Angles(0, 0, math.rad(55))
 	local steps = {
-		{ CFrame = swingBase * windUp, Time = length * 0.25 },
-		{ CFrame = swingBase * strike, Time = length * 0.25 },
+		{ CFrame = swingBase * windUp, Time = length * Strikes.WindUp },
+		{ CFrame = swingBase * strike, Time = length * Strikes.Strike },
 		{ CFrame = swingBase, Time = length * 0.45 },
 	}
 
@@ -151,10 +178,58 @@ local function cooldownOf(tool: Tool): number
 	return if typeof(cooldown) == "number" then cooldown else DEFAULT_COOLDOWN
 end
 
+-- Terrain, paving or a wall that can't be destroyed, between the player and where the swing lands
+local function hitsGround(root: BasePart, impact: Vector3): boolean
+	local ignore: { Instance } = {}
+	for _, other in Players:GetPlayers() do
+		if other.Character then
+			table.insert(ignore, other.Character)
+		end
+	end
+	local debris = workspace:FindFirstChild("DestructionDebris")
+	if debris then
+		table.insert(ignore, debris)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+	local offset = impact - root.Position
+	-- Level, and angled down towards the foot of the swing
+	return workspace:Raycast(root.Position, offset, params) ~= nil
+		or workspace:Raycast(root.Position, offset - Vector3.new(0, 2.5, 0), params) ~= nil
+end
+
+-- Our own strike is heard at the moment the weapon lands, without waiting for the server. What it will hit is
+-- looked up now, before the server can have broken it.
+local function strikeAtContact(tool: Tool, weaponId: string, root: BasePart, impact: Vector3, cooldown: number)
+	local weapon = WeaponData[weaponId]
+	local target = weapon and Strikes.FindTarget(impact, weapon.Radius)
+	local struck = target ~= nil or hitsGround(root, impact)
+	local contact = Strikes.ContactTime(cooldown, false)
+	local swing = Strikes.NoteSwing(weaponId, impact, contact, struck)
+	if not struck then
+		return
+	end
+	task.delay(contact, function()
+		if activeTool ~= tool or SiegeState.Seated or VehicleState.Current then
+			swing.Struck = false -- interrupted, so leave it to the server's reply
+			return
+		end
+		local position = if target then target.Position else impact
+		Strikes.PlayStrike(if target then target.Material else nil, position, player.UserId, weaponId)
+		if target then
+			swing.Puffed = true
+			VFXController.Puff(target.Position, target.Color, target.Material, 0)
+		end
+		VFXController.Shake(if target then 0.12 else 0.07, 0.12)
+	end)
+end
+
 local function attack()
 	local tool = activeTool
 	local character = player.Character
-	if not tool or not character or tool.Parent ~= character then
+	if SiegeState.Seated or VehicleState.Current or not tool or not character or tool.Parent ~= character then
 		return
 	end
 	local root = character:FindFirstChild("HumanoidRootPart")
@@ -171,26 +246,29 @@ local function attack()
 	lastAttackTime = now
 
 	local ranged = tool:GetAttribute("AimMode") == "Mouse"
+	local id = tool:GetAttribute("WeaponId")
+	local weaponId = if typeof(id) == "string" then id else "sledgehammer"
 	local impact: Vector3
 	if ranged then
 		impact = aimPosition(character, root)
 		local muzzle = tool:FindFirstChild("Muzzle", true)
 		local from = if muzzle and muzzle:IsA("Attachment") then muzzle.WorldPosition else root.Position
-		local weaponId = tool:GetAttribute("WeaponId")
 		local color = if weaponId == "plasma_annihilator"
 			then Color3.fromRGB(0, 180, 255)
 			else Color3.fromRGB(255, 140, 40)
 		VFXController.Tracer(from, impact, color)
+		-- The explosion is the strike; it waits for the shot to arrive
+		Strikes.NoteSwing(weaponId, impact, Strikes.ContactTime(cooldown, true), true)
 	else
 		local look = root.CFrame.LookVector
 		local flat = Vector3.new(look.X, 0, look.Z)
 		local direction = if flat.Magnitude > 0 then flat.Unit else Vector3.new(0, 0, -1)
 		impact = root.Position + direction * Constants.Combat.MeleeReach
-		task.delay(cooldown * 0.2, VFXController.Shake, 0.12, 0.12)
+		strikeAtContact(tool, weaponId, root, impact, cooldown)
 	end
 
 	playSwing(character, tool, ranged, cooldown)
-	SoundController.Play("Swing")
+	playWeaponSound(weaponId, root, cooldown)
 	attackRemote:FireServer(CFrame.new(impact))
 end
 
@@ -236,7 +314,8 @@ end
 
 -- The touch swing button, and the centre crosshair for launchers aimed by touch or gamepad
 local function setAimControls()
-	local tool = activeTool
+	-- A siege engine brings its own fire button and reticle
+	local tool = if SiegeState.Seated or VehicleState.Current then nil else activeTool
 	touchButton.Visible = tool ~= nil and UserInputService.TouchEnabled
 	crosshair.Visible = tool ~= nil
 		and tool:GetAttribute("AimMode") == "Mouse"
@@ -244,6 +323,7 @@ local function setAimControls()
 end
 
 local function releaseTool()
+	stopWeaponLoop()
 	for _, connection in connections do
 		connection:Disconnect()
 	end
@@ -295,6 +375,12 @@ local function onCharacter(character: Model)
 			end
 		end)
 	)
+	task.spawn(function()
+		local humanoid = character:WaitForChild("Humanoid", 10)
+		if humanoid and humanoid:IsA("Humanoid") and player.Character == character then
+			table.insert(characterConnections, humanoid.Died:Connect(stopWeaponLoop))
+		end
+	end)
 	for _, child in character:GetChildren() do
 		if child:IsA("Tool") then
 			equipTool(child)
@@ -330,6 +416,12 @@ local function buildTouchControls()
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	stroke.Parent = touchButton
 
+	-- The aim ray goes through the middle of the viewport, so the crosshair's screen must ignore the top bar
+	local aimScreen = Instance.new("ScreenGui")
+	aimScreen.Name = "CombatCrosshair"
+	aimScreen.ResetOnSpawn = false
+	aimScreen.IgnoreGuiInset = true
+
 	crosshair = Instance.new("Frame")
 	crosshair.AnchorPoint = Vector2.new(0.5, 0.5)
 	crosshair.Position = UDim2.fromScale(0.5, 0.5)
@@ -337,7 +429,7 @@ local function buildTouchControls()
 	crosshair.BackgroundColor3 = Color3.fromRGB(255, 235, 190)
 	crosshair.BorderSizePixel = 0
 	crosshair.Visible = false
-	crosshair.Parent = screen
+	crosshair.Parent = aimScreen
 	local dot = Instance.new("UICorner")
 	dot.CornerRadius = UDim.new(1, 0)
 	dot.Parent = crosshair
@@ -350,6 +442,7 @@ local function buildTouchControls()
 	end
 	screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(place)
 	screen.Parent = player:WaitForChild("PlayerGui")
+	aimScreen.Parent = screen.Parent
 	place()
 
 	touchButton.InputBegan:Connect(function(input)
@@ -393,6 +486,18 @@ function CombatController.Init()
 		onCharacter(player.Character)
 	end
 	player.CharacterAdded:Connect(onCharacter)
+
+	-- Weapons are put away the moment the player takes the controls of anything
+	local function onTakeControls()
+		stopAttacking()
+		buttonHeld = false
+		resetSwing()
+		stopWeaponLoop()
+		setAimControls()
+	end
+	SiegeState.onSeat(onTakeControls)
+	VehicleState.onChanged(onTakeControls)
+	SiegeController.Init()
 end
 
 return CombatController

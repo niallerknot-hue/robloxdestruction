@@ -33,6 +33,7 @@ export type CardSpec = {
 	TitleColor: Color3?,
 	Description: string,
 	Buttons: { ButtonSpec }?,
+	Rows: { { ButtonSpec } }?, -- full width rows of buttons under the text, for cards with many choices
 	Progress: number?,
 	Compact: boolean,
 }
@@ -142,6 +143,9 @@ function Theme.card(parent: Instance, spec: CardSpec): Frame
 	if below then
 		height += 52
 	end
+	local rows: { { ButtonSpec } } = spec.Rows or {}
+	local rowsTop = height - 4
+	height += #rows * 50
 
 	local card = Theme.frame(parent, Theme.Parchment)
 	card.Size = UDim2.new(1, -10, 0, height)
@@ -173,8 +177,27 @@ function Theme.card(parent: Instance, spec: CardSpec): Frame
 		fill.Size = UDim2.fromScale(math.clamp(spec.Progress, 0, 1), 1)
 	end
 
-	for index, buttonSpec in buttons do
+	local function cardButton(buttonSpec: ButtonSpec): TextButton
 		local button = Theme.button(card, buttonSpec)
+		local padding = button:FindFirstChildOfClass("UIPadding")
+		if padding then
+			padding.PaddingLeft = UDim.new(0, 8)
+			padding.PaddingRight = UDim.new(0, 8)
+		end
+		return button
+	end
+
+	for rowIndex, row in rows do
+		for index, buttonSpec in row do
+			local button = cardButton(buttonSpec)
+			button.Name = (spec.Key or spec.Title) .. ":" .. rowIndex .. ":" .. index
+			button.Position = UDim2.new((index - 1) / #row, 8, 0, rowsTop + (rowIndex - 1) * 50)
+			button.Size = UDim2.new(1 / #row, -16, 0, 44)
+		end
+	end
+
+	for index, buttonSpec in buttons do
+		local button = cardButton(buttonSpec)
 		button.Name = (spec.Key or spec.Title) .. ":" .. index
 		if below then
 			local share = 1 / #buttons

@@ -2,6 +2,7 @@
 -- Town square, parked vehicles and the woods
 local Builder = require(script.Parent.Builder)
 local PartBuilder = require(script.Parent.Parent.World.PartBuilder)
+local RailLayout = require(script.Parent.Parent.World.RailLayout)
 
 local Scenery = {}
 
@@ -72,6 +73,12 @@ function Scenery.Forest(parent: Instance, forestOrigin: CFrame): (number, number
 			continue
 		end
 		table.insert(placed, spot)
+		if RailLayout.Blocks(spot.X, spot.Y, 6) then
+			-- Give way to the railway and balloon, drawing what the tree would have, so the other trees stay put
+			local _, _, _, _ = rng:NextInteger(1, #kinds), rng:NextNumber(), rng:NextNumber(), rng:NextInteger(1, 4)
+			treesSkipped += 1
+			continue
+		end
 		PartBuilder.Tree(structure, kinds[rng:NextInteger(1, #kinds)], position, rng)
 	end
 
@@ -81,7 +88,10 @@ function Scenery.Forest(parent: Instance, forestOrigin: CFrame): (number, number
 		local bSize = rng:NextInteger(5, 10)
 		local boulderCF = forestOrigin * CFrame.new(bx, bSize * 0.3, bz)
 
-		if Builder.OverlapsFootprint(boulderCF.Position.X, boulderCF.Position.Z, bSize / 2) then
+		if
+			Builder.OverlapsFootprint(boulderCF.Position.X, boulderCF.Position.Z, bSize / 2)
+			or RailLayout.Blocks(boulderCF.Position.X, boulderCF.Position.Z, bSize / 2)
+		then
 			bouldersSkipped += 1
 			continue
 		end
@@ -143,23 +153,10 @@ function Scenery.TownSquare(parent: Instance, squareOrigin: CFrame)
 	local canopy = squareOrigin * CFrame.new(0, 8.4, 0)
 	createPart(site, Vector3.new(10.4, 0.8, 7), canopy, timber, Enum.Material.WoodPlanks, "WellCanopy", 60, 20, true)
 
-	local offsets = {
-		Vector3.new(18, 0, 24),
-		Vector3.new(-18, 0, 24),
-		Vector3.new(18, 0, -24),
-		Vector3.new(-18, 0, -24),
-	}
-	local iron = Color3.fromRGB(30, 30, 35)
-	local glow = Color3.fromRGB(255, 230, 140)
-	for idx, offset in offsets do
-		for segment = 0, 1 do
-			local post = squareOrigin * CFrame.new(offset.X, 2.5 + segment * 5, offset.Z)
-			local name = "StreetLampPost_" .. idx
-			createPart(site, Vector3.new(1.2, 5, 1.2), post, iron, Enum.Material.Metal, name, 60, 9, true)
-		end
-		local head = squareOrigin * CFrame.new(offset.X, 11, offset.Z)
-		local name = "StreetLampLantern_" .. idx
-		createPart(site, Vector3.new(2, 2, 2), head, glow, Enum.Material.Neon, name, 30, 10, true)
+	-- The same capped iron lanterns as the castle and bridges, placed clear of every door path
+	local structure = { Model = site.model, Id = site.id }
+	for _, spot in { Vector2.new(10, 27), Vector2.new(-10, 27), Vector2.new(18, -24), Vector2.new(-18, -24) } do
+		PartBuilder.LanternPost(structure, squareOrigin * CFrame.new(spot.X, 0, spot.Y), 9)
 	end
 end
 
@@ -167,7 +164,7 @@ function Scenery.Vehicles(parent: Instance, origin: CFrame)
 	local site = Builder.NewSite(parent, origin, "village_vehicles", "Village Vehicles", 35, 0)
 
 	-- Vintage Delivery Van
-	local vanCF = origin * CFrame.new(12, 0, -18) * CFrame.Angles(0, math.rad(-25), 0)
+	local vanCF = origin * CFrame.new(4, 0, -18) * CFrame.Angles(0, math.rad(-25), 0)
 	Builder.RegisterOrientedFootprint(vanCF, 4, 8)
 	-- Van Chassis & Body
 	createPart(

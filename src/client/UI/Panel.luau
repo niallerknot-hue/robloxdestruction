@@ -137,18 +137,36 @@ function Panel.list(parent: Instance): ScrollingFrame
 	list.CanvasSize = UDim2.new()
 	list.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	list.ScrollingDirection = Enum.ScrollingDirection.Y
-	list.ScrollBarThickness = 6
-	list.ScrollBarImageColor3 = Theme.Brass
+	-- A solid bar beside the cards, so it shows that there is more below
+	list.ScrollBarThickness = 10
+	list.ScrollBarImageColor3 = Theme.Gold
+	list.ScrollBarImageTransparency = 0
+	list.TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png"
+	list.MidImage = "rbxasset://textures/ui/Scroll/scroll-middle.png"
+	list.BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png"
+	list.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
 	list.Selectable = false
 	list.Parent = parent
+
+	local track = Theme.frame(parent, Theme.OakDark)
+	track.AnchorPoint = Vector2.new(1, 0)
+	track.Position = UDim2.fromScale(1, 0)
+	track.Size = UDim2.new(0, 10, 1, 0)
+	track.ZIndex = 0
+	local function showTrack()
+		track.Visible = list.AbsoluteCanvasSize.Y > list.AbsoluteWindowSize.Y + 1
+	end
+	list:GetPropertyChangedSignal("AbsoluteCanvasSize"):Connect(showTrack)
+	list:GetPropertyChangedSignal("AbsoluteWindowSize"):Connect(showTrack)
+	showTrack()
 
 	local layout = Instance.new("UIListLayout")
 	layout.Padding = UDim.new(0, 8)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = list
 	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 2)
-	padding.PaddingLeft = UDim.new(0, 2)
+	padding.PaddingTop = UDim.new(0, 4)
+	padding.PaddingLeft = UDim.new(0, 4)
 	padding.PaddingBottom = UDim.new(0, 8)
 	padding.Parent = list
 	return list

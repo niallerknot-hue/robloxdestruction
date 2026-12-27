@@ -21,6 +21,7 @@ export type PartOptions = {
 	structural: boolean?, -- falls when it loses its support
 	transparency: number?,
 	shape: Enum.PartType?,
+	walkThrough: boolean?, -- soft planting that players and siege engines pass through
 }
 export type Style = { color: Color3, material: Enum.Material, brickType: string }
 -- The line of a roof's underside, from the eave end to the ridge end
@@ -95,6 +96,9 @@ local function register(site: Site, part: BasePart, options: PartOptions)
 		part:SetAttribute("Structural", true)
 	end
 	part.Transparency = options.transparency or 0
+	if options.walkThrough then
+		part.CanCollide = false
+	end
 	part.Parent = site.model
 	DestructionEngine.RegisterDestructiblePart(
 		part,

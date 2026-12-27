@@ -50,13 +50,46 @@ function Garden.Build(site: Builder.Site, options: Options)
 		fence(site, options.hedge)
 		for _, side in { -1, 1 } do
 			local x = side * 6.6
-			prop("FlowerBed", Vector3.new(5, 0.6, 1.6), Vector3.new(x, 0.3, 14), SOIL, Enum.Material.Ground)
-			prop("Flowers", Vector3.new(4.4, 0.7, 1), Vector3.new(x, 0.95, 14), options.flowers, Enum.Material.Grass)
+			-- A flush strip of soil with separate blooms. Raised blocks here read as doorsteps under the windows.
+			prop("FlowerBed", Vector3.new(5, 0.2, 1.6), Vector3.new(x, 0.1, 14), SOIL, Enum.Material.Ground)
+			for i, along in { -1.6, 0, 1.6 } do
+				local at = Vector3.new(x + along, 0.6 + (i % 2) * 0.25, 14)
+				Builder.Part(
+					site,
+					"Flowers",
+					Vector3.new(0.9, 0.9, 0.9),
+					CFrame.new(at),
+					options.flowers,
+					Enum.Material.Grass,
+					{ health = 30, reward = 1, shape = Enum.PartType.Ball, walkThrough = true }
+				)
+			end
+		end
+	end
+
+	-- Bushes soften the bare back and side walls
+	local bushes = {
+		Vector2.new(-6, -12.9),
+		Vector2.new(6, -12.9),
+		Vector2.new(options.woodSide * 10.8, 5),
+	}
+	for _, spot in bushes do
+		for i, size in { 2.4, 1.7 } do
+			local at = CFrame.new(spot.X, size * 0.4, spot.Y + (i - 1) * 1.6)
+			Builder.Part(
+				site,
+				"Bush",
+				Vector3.new(size, size, size),
+				at,
+				HEDGE:Lerp(options.flowers, (i - 1) * 0.12),
+				Enum.Material.LeafyGrass,
+				{ health = 20, reward = 2, shape = Enum.PartType.Ball, walkThrough = true }
+			)
 		end
 	end
 
 	-- Three stacked logs against the side wall
-	local woodX = options.woodSide * 10.4
+	local woodX = options.woodSide * 10.9 -- the foundation reaches 9.5
 	for _, offset in { Vector2.new(-0.65, 0.65), Vector2.new(0.65, 0.65), Vector2.new(0, 1.7) } do
 		Builder.Part(
 			site,
@@ -69,11 +102,19 @@ function Garden.Build(site: Builder.Site, options: Options)
 		)
 	end
 
-	local seatX = -options.woodSide * 10.4
+	local seatX = -options.woodSide * 10.6
 	if options.bench then
-		prop("GardenBench", Vector3.new(1.4, 1.4, 4), Vector3.new(seatX, 0.7, 4), WOOD, Enum.Material.WoodPlanks)
+		-- An open bench on legs with a raised back, so it can't be mistaken for a step
+		local planks = Enum.Material.WoodPlanks
+		prop("GardenBench", Vector3.new(1.4, 0.3, 4.2), Vector3.new(seatX, 1.45, 4), WOOD, planks)
+		for _, z in { 2.3, 5.7 } do
+			prop("GardenBenchLeg", Vector3.new(1.2, 1.3, 0.3), Vector3.new(seatX, 0.65, z), WOOD, planks)
+		end
 		local backX = seatX + options.woodSide * 0.55
-		prop("GardenBenchBack", Vector3.new(0.3, 1.4, 4), Vector3.new(backX, 2.1, 4), WOOD, Enum.Material.WoodPlanks)
+		for _, z in { 2.3, 5.7 } do
+			prop("GardenBenchPost", Vector3.new(0.3, 2, 0.3), Vector3.new(backX, 2.6, z), WOOD, planks)
+		end
+		prop("GardenBenchBack", Vector3.new(0.25, 0.8, 4.2), Vector3.new(backX, 3.2, 4), WOOD, planks)
 	else
 		Builder.Barrel(site, "WaterButt", Vector3.new(seatX, 1.6, 4), 2, 3.2, WOOD)
 	end

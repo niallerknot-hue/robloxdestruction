@@ -2,6 +2,7 @@
 -- River dock, lake boathouse, the two arched bridges on the lake path, and the rowboats.
 local BoatService = require(script.Parent.BoatService)
 local PartBuilder = require(script.Parent.PartBuilder)
+local TerrainGenerator = require(script.Parent.Parent.TerrainGenerator)
 
 local Waterfront = {}
 
@@ -60,10 +61,14 @@ local function buildDock(parent: Instance)
 	end
 
 	local cargo = structure("dock_cargo", "Dock Cargo")
-	for _, spot in { { -236, 49 }, { -232.5, 49 }, { -236, 45.5 } } do
-		PartBuilder.Crate(cargo, CFrame.new(spot[1], BANK, spot[2]), 3.2)
+	-- A neat stack: three in a row, two bridging the joints and one on top, all square to each other
+	for _, z in { 45.6, 48.85, 52.1 } do
+		PartBuilder.Crate(cargo, CFrame.new(-235, BANK, z), 3.2)
 	end
-	PartBuilder.Crate(cargo, CFrame.new(-236, BANK + 3.2, 49), 2.4)
+	for _, z in { 47.25, 50.45 } do
+		PartBuilder.Crate(cargo, CFrame.new(-235, BANK + 3.2, z), 3)
+	end
+	PartBuilder.Crate(cargo, CFrame.new(-235, BANK + 6.2, 48.85), 2.4)
 	PartBuilder.Crate(cargo, CFrame.new(-229, BANK, 53), 2.4)
 	for _, spot in { { -240, 54 }, { -229, 47 }, { -232, 44 }, { -241, 68 } } do
 		PartBuilder.Barrel(cargo, CFrame.new(spot[1], BANK, spot[2]))
@@ -212,7 +217,7 @@ end
 
 -- centre is at water level below the middle of the bridge; the deck runs along its X axis
 local function buildBridge(parent: Instance, id: string, centre: CFrame)
-	local halfSpan, rise, width, segments = 22, 4, 10, 8
+	local halfSpan, rise, width, segments = 22, 4, 14, 8 -- 12.4 clear between the parapets
 	local endTop = BANK + 0.3
 	local s = PartBuilder.Structure(parent, id, "Arched Bridge", "Lake", endTop, 40)
 
@@ -283,10 +288,82 @@ local function buildBridge(parent: Instance, id: string, centre: CFrame)
 	end
 end
 
+local WATER = Color3.fromRGB(96, 164, 196)
+local FOAM = Color3.fromRGB(226, 240, 244)
+local WET_ROCK = Color3.fromRGB(92, 96, 90)
+
+-- Falling water and boulders over the ledges TerrainGenerator cuts at the river head. Nothing here is destructible.
+local function buildSpring(parent: Instance)
+	local spring = TerrainGenerator.Spring
+	local folder = Instance.new("Folder")
+	folder.Name = "Spring"
+	folder.Parent = parent
+
+	local function water(size: Vector3, cf: CFrame, color: Color3, transparency: number)
+		local part = PartBuilder.Deco(folder, size, cf, color, Enum.Material.SmoothPlastic)
+		part.Name = "SpringWater"
+		part.Transparency = transparency
+		part.CastShadow = false
+	end
+
+	-- One sheet along each stretch of the ledge profile, from the top lip down into the pool
+	local profile = spring.Profile
+	for i = 1, #profile - 1 do
+		local lowNorth, lowY = profile[i][1], math.max(profile[i][2], -2.6)
+		local highNorth, highY = profile[i + 1][1], profile[i + 1][2]
+		local low = Vector3.new(spring.X, lowY + 0.6, spring.Z - lowNorth)
+		local high = Vector3.new(spring.X, highY + 0.6, spring.Z - highNorth)
+		local falling = highY - lowY > 2
+		local width = if falling then 6 else 8
+		water(
+			Vector3.new(width, 0.8, (high - low).Magnitude + 0.8),
+			CFrame.lookAt((low + high) / 2, high),
+			if falling then WATER:Lerp(FOAM, 0.45) else WATER,
+			0.3
+		)
+		-- Foam where each fall lands
+		if falling then
+			for _, x in { -2.2, 0, 2.2 } do
+				water(Vector3.new(2.4, 1, 1.8), CFrame.new(low + Vector3.new(x, 0.2, 0.6)), FOAM, 0.35)
+			end
+		end
+	end
+
+	-- Boulders lining the gully and crowning the source: { x from the spring, distance north, size }
+	local rocks = {
+		{ -7, 7, 5 },
+		{ 7.5, 8, 6 },
+		{ -8, 16, 4.5 },
+		{ 7, 18, 4 },
+		{ -6.5, 24, 6 },
+		{ 7.5, 26, 5 },
+		{ -8, 33, 5 },
+		{ 8, 34, 6.5 },
+		{ -5, 38, 6 },
+		{ 4.5, 39, 7 },
+		{ 0, 42, 8 },
+		{ 12, 12, 5 },
+		{ 14, 24, 4 },
+	}
+	for i, spot in rocks do
+		local x, z, size = spring.X + spot[1], spring.Z - spot[2], spot[3]
+		local position = Vector3.new(x, TerrainGenerator.GetHeight(x, z) + size * 0.15, z)
+		PartBuilder.Solid(
+			folder,
+			"SpringRock",
+			Vector3.new(size, size * 0.75, size * 0.9),
+			CFrame.new(position) * CFrame.Angles((i % 3 - 1) * 0.25, i * 1.3, (i % 2) * 0.3 - 0.15),
+			WET_ROCK:Lerp(Color3.fromRGB(128, 126, 118), (i % 4) / 4),
+			Enum.Material.Slate
+		)
+	end
+end
+
 function Waterfront.Build(parent: Instance)
 	obstacles = {}
 	buildDock(parent)
 	buildBoathouse(parent)
+	buildSpring(parent)
 	buildBridge(parent, "bridge_west", CFrame.new(205, 0, 130))
 	-- Turned to cross the river's lower reach at right angles
 	buildBridge(parent, "bridge_east", CFrame.new(314, 0, 122) * CFrame.Angles(0, -math.atan2(1, 2), 0))

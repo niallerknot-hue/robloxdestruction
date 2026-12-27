@@ -6,9 +6,12 @@ local TweenService = game:GetService("TweenService")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
+local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
+local SiegeState = require(script.Parent.Parent.SiegeState)
 local SoundController = require(script.Parent.Parent.SoundController)
 local Contracts = require(script.Parent.Contracts)
 local Rewards = require(script.Parent.Rewards)
+local SiegeHUD = require(script.Parent.SiegeHUD)
 local State = require(script.Parent.State)
 local Store = require(script.Parent.Store)
 local Theme = require(script.Parent.Theme)
@@ -24,6 +27,10 @@ local scales: { UIScale } = {}
 
 local purse: Frame
 local buttonRow: Frame
+local buttonList: UIListLayout
+local menuButtons: { TextButton } = {}
+local siegeButton: TextButton
+local siegeFrame: Frame
 local banner: Frame
 local bannerLabel: TextLabel
 local comboFrame: Frame
@@ -51,6 +58,29 @@ local function panelFrame(anchor: Vector2, size: UDim2): Frame
 	return frame
 end
 
+-- Portrait phones get wider, better spaced buttons, shrinking only as far as the screen forces
+local function layoutButtons(width: number, narrow: boolean)
+	local shown = 0
+	for _, button in menuButtons do
+		if button.Visible then
+			shown += 1
+		end
+	end
+	if shown == 0 then
+		return
+	end
+	local gap = if narrow then 8 else 4
+	local each = BUTTON_WIDTH
+	if narrow then
+		each = math.min(58, math.floor((width - 16 - (shown - 1) * gap) / shown))
+	end
+	buttonList.Padding = UDim.new(0, gap)
+	for _, button in menuButtons do
+		button.Size = UDim2.fromOffset(each, 44)
+	end
+	buttonRow.Size = UDim2.fromOffset(shown * each + (shown - 1) * gap, 44)
+end
+
 -- Narrow (portrait phone) screens stack everything down the page; wider ones use the corners and centre
 local function layout()
 	local size = screen.AbsoluteSize
@@ -65,6 +95,10 @@ local function layout()
 	end
 	purse.Position = at(0, 8, 4)
 	buttonRow.Position = at(0, 8, 54)
+	layoutButtons(size.X, narrow)
+	-- Left of the tracker on phones, under the buttons elsewhere
+	siegeFrame.Position = at(0, 8, if narrow then 190 else 106)
+	siegeFrame.Size = UDim2.fromOffset(if narrow then math.clamp(size.X - 200, 130, 170) else 170, SiegeHUD.Height)
 	if narrow then
 		banner.Position = at(0.5, 0, 104)
 		comboFrame.Position = at(0.5, 0, 142)
@@ -114,7 +148,6 @@ end
 local function buildButtons()
 	buttonRow = Instance.new("Frame")
 	buttonRow.BackgroundTransparency = 1
-	buttonRow.Size = UDim2.fromOffset(5 * BUTTON_WIDTH + 16, 44)
 	buttonRow.Parent = screen
 	scaled(buttonRow)
 	local list = Instance.new("UIListLayout")
@@ -122,6 +155,7 @@ local function buildButtons()
 	list.Padding = UDim.new(0, 4)
 	list.SortOrder = Enum.SortOrder.LayoutOrder
 	list.Parent = buttonRow
+	buttonList = list
 
 	local order = 0
 	local function add(text: string, color: Color3, onClick: () -> ()): TextButton
@@ -129,19 +163,29 @@ local function buildButtons()
 		local button = Theme.button(buttonRow, { Text = text, Color = color, OnClick = onClick })
 		button.LayoutOrder = order
 		button.Size = UDim2.fromOffset(BUTTON_WIDTH, 44)
+		table.insert(menuButtons, button)
 		return button
 	end
 
 	add("Shop", Theme.Oak, Store.Toggle)
 	add("Quests", Theme.Oak, Contracts.Toggle)
-	local daily = add("Daily", Theme.Oak, Rewards.Toggle)
-	add("Rebirth", Theme.Oak, Rewards.Toggle)
+	local daily = add("Daily", Theme.Oak, function()
+		Rewards.Toggle("Daily")
+	end)
+	add("Rebirth", Theme.Oak, function()
+		Rewards.Toggle("Rebirth")
+	end)
 	local mute: TextButton
 	mute = add("Sound", Theme.Oak, function()
 		SoundController.SetMuted(not SoundController.IsMuted())
 		mute.Text = if SoundController.IsMuted() then "Muted" else "Sound"
 		mute.BackgroundColor3 = if SoundController.IsMuted() then Theme.Grey else Theme.Oak
 	end)
+
+	siegeButton = add("Siege", Theme.Blue, function()
+		Store.Open("Siege")
+	end)
+	siegeButton.Visible = false
 
 	task.spawn(function()
 		while true do
@@ -319,6 +363,23 @@ local function updateTracker()
 	end
 end
 
+-- The Siege button shows while rented time is waiting and nothing is out
+local function updateSiegeButton()
+	local unused = false
+	if not SiegeState.ActiveId() then
+		for id in SiegeData.Engines do
+			if SiegeState.Remaining(id) > 0 then
+				unused = true
+				break
+			end
+		end
+	end
+	if siegeButton.Visible ~= unused then
+		siegeButton.Visible = unused
+		layout()
+	end
+end
+
 function HUD.Init()
 	screen = Instance.new("ScreenGui")
 	screen.Name = "DestructionHUD"
@@ -333,9 +394,14 @@ function HUD.Init()
 	buildTracker()
 	updateTracker()
 	State.onData(updateTracker)
+	siegeFrame = panelFrame(Vector2.zero, UDim2.fromOffset(170, SiegeHUD.Height))
+	SiegeHUD.Build(siegeFrame)
 
 	screen:GetPropertyChangedSignal("AbsoluteSize"):Connect(layout)
 	layout()
+	SiegeState.onStatus(updateSiegeButton)
+	State.onData(updateSiegeButton)
+	updateSiegeButton()
 	task.spawn(watchZones)
 
 	task.spawn(function()

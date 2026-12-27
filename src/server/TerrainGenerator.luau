@@ -1,11 +1,13 @@
 --!strict
 local Workspace = game:GetService("Workspace")
 
+local RailLayout = require(script.Parent.World.RailLayout)
+
 local TerrainGenerator = {}
 
 -- Overall map bounds (in studs)
 local MAP_MIN_X = -300
-local MAP_MAX_X = 640
+local MAP_MAX_X = 860
 local MAP_MIN_Z = -340
 local MAP_MAX_Z = 360
 local MAP_MIN_Y = -32
@@ -31,12 +33,15 @@ local HILL_CENTER_Z = -200
 local HILL_RADIUS = 130
 local HILL_HEIGHT = 40
 
--- Castle plateau specification: flat at exactly y = 35 inside radius 120, sloped down to radius 160
+-- Castle plateau specification: flat at exactly y = 35 inside radius 120 and inside the eastern box under the
+-- great castle, sloped down over the next 40 studs
 local PLATEAU_CENTER_X = 460
 local PLATEAU_CENTER_Z = -60
 local PLATEAU_RADIUS = 160
 local PLATEAU_INNER_RADIUS = 120
 local PLATEAU_TOP_Y = 35
+local PLATEAU_BLEND = PLATEAU_RADIUS - PLATEAU_INNER_RADIUS
+local PLATEAU_EAST = { MinX = 460, MaxX = 770, MinZ = -185, MaxZ = 20 }
 
 -- Roads painted into the terrain. The castle road also reshapes the ground into a steady climb.
 local CASTLE_ROAD_POINTS = {
@@ -59,6 +64,50 @@ local LAKE_PATH_POINTS = {
 	{ 366, 162 },
 }
 local LAKE_PATH_HALF_WIDTH = 4
+
+-- Siege Yard: a level rectangle south of the castle road, turned to run alongside it. The yard's local X follows the
+-- road uphill and its local +Z points away from the road. Height matches the road where the gate meets it.
+local YARD = {
+	X = 218.3,
+	Z = 21.1,
+	Yaw = math.atan2(30, 110),
+	Height = 11,
+	HalfX = 30, -- palisade line
+	HalfZ = 25,
+	GateHalf = 12,
+	Apron = 8, -- from the palisade to the edge of the road
+}
+local YARD_FLAT_MARGIN = 1.5
+local YARD_BLEND = 20
+local YARD_SIDE_BLEND = 40 -- longer off the uphill and downhill ends, where engines cut the corner from the road
+-- Beside the lower road the ground may rise or fall only this much per stud away from the road's edge
+local ROAD_VERGE_SLOPE = 0.23
+local ROAD_VERGE_FADE_START = 125 -- distance along the road where that limit starts to fade out
+local ROAD_VERGE_FADE_END = 175
+TerrainGenerator.Yard = YARD
+
+-- A position relative to the yard, along its own X and Z axes
+local function yardOffset(x: number, z: number): (number, number)
+	local dx, dz = x - YARD.X, z - YARD.Z
+	local cos, sin = math.cos(YARD.Yaw), math.sin(YARD.Yaw)
+	return dx * cos - dz * sin, dx * sin + dz * cos
+end
+
+-- The river head: rock ledges climbing north from the source into a high outcrop against the map rim
+local SPRING_X, SPRING_Z = -264, -292
+local SPRING_MOUND_Z = -322
+local SPRING_MOUND_HEIGHT = 20
+local SPRING_GULLY_HALF_WIDTH = 8
+-- { distance north of the source, height }
+local SPRING_PROFILE = {
+	{ 8, -6 },
+	{ 12, 1 },
+	{ 20, 1 },
+	{ 24, 8 },
+	{ 30, 8 },
+	{ 34, 15 },
+}
+TerrainGenerator.Spring = { X = SPRING_X, Z = SPRING_Z, Profile = SPRING_PROFILE }
 
 -- Village lanes on the flat pad, between the building footprints in docs/MAP.md. Material only.
 local STREET_HALF_WIDTH = 4
@@ -93,6 +142,8 @@ local VILLAGE_STREETS: { { points: { { number } }, material: Enum.Material } } =
 -- Cobbles under the plateau's buildings and square, so no grass pokes through their floors: { x0, x1, z0, z1 }
 local PAVED = {
 	{ 439, 546, -129, -41 }, -- castle bailey
+	{ 543, 655, -165, -5 }, -- Grand Court
+	{ 655, 760, -125, -5 }, -- King's Court (the Garden Court keeps its grass)
 	{ 382, 428, -26, 18 }, -- market square
 	{ 391, 419, -51, -35 }, -- guildhall
 	{ 366, 382, -39, -5 }, -- houses west of the square
@@ -139,11 +190,11 @@ type RiverSegment = {
 }
 
 local RIVER_POINTS = {
-	{ -289, -292 }, -- springs from the northern rim
-	{ -285, -150 },
-	{ -270, 0 },
-	{ -265, 120 },
-	{ -265, 200 },
+	{ -264, -292 }, -- springs from the northern rim
+	{ -264, -150 },
+	{ -266, 0 }, -- every point stays well east of the map edge at x -300, leaving a raised west bank
+	{ -263, 120 },
+	{ -263, 200 },
 	{ -215, 250 },
 	{ -120, 255 },
 	{ 0, 255 },
@@ -222,6 +273,30 @@ local function smoothStep(t: number): number
 	return t * t * (3 - 2 * t)
 end
 
+local function springLedge(north: number): number
+	local previous = SPRING_PROFILE[1]
+	for _, point in SPRING_PROFILE do
+		if north <= point[1] then
+			local span = point[1] - previous[1]
+			local t = if span > 0 then math.clamp((north - previous[1]) / span, 0, 1) else 0
+			return previous[2] + (point[2] - previous[2]) * t
+		end
+		previous = point
+	end
+	-- Past the top lip the gully floor keeps rising, so it closes into the rim instead of notching the map edge
+	return previous[2] + (north - previous[1]) * 1.5
+end
+
+-- How far a point lies outside the flat top of the plateau; zero or less on the top. Height, slope material and
+-- IsOpenLand all go by this, so they always agree.
+local function plateauDistance(x: number, z: number): number
+	local round = math.sqrt((x - PLATEAU_CENTER_X) ^ 2 + (z - PLATEAU_CENTER_Z) ^ 2) - PLATEAU_INNER_RADIUS
+	-- Doubled to the west, where the circle does the work, so the box changes nothing west of x 440
+	local dx = math.max(0, (PLATEAU_EAST.MinX - x) * 2, x - PLATEAU_EAST.MaxX)
+	local dz = math.max(0, PLATEAU_EAST.MinZ - z, z - PLATEAU_EAST.MaxZ)
+	return math.min(round, math.sqrt(dx * dx + dz * dz))
+end
+
 -- Rolling ground, north-east hills and the castle plateau, before pads, roads and water
 local function naturalHeight(x: number, z: number): number
 	-- Base gentle ground noise (roughly 6 studs variation)
@@ -237,10 +312,9 @@ local function naturalHeight(x: number, z: number): number
 	end
 
 	-- Castle plateau: blends everything else away so the top is exactly flat
-	local dxPlateau, dzPlateau = x - PLATEAU_CENTER_X, z - PLATEAU_CENTER_Z
-	local distPlateau = math.sqrt(dxPlateau * dxPlateau + dzPlateau * dzPlateau)
-	if distPlateau < PLATEAU_RADIUS then
-		local weight = smoothStep((PLATEAU_RADIUS - distPlateau) / (PLATEAU_RADIUS - PLATEAU_INNER_RADIUS))
+	local outside = plateauDistance(x, z)
+	if outside < PLATEAU_BLEND then
+		local weight = smoothStep((PLATEAU_BLEND - outside) / PLATEAU_BLEND)
 		height = height * (1 - weight) + PLATEAU_TOP_Y * weight
 	end
 
@@ -272,9 +346,17 @@ local function sampleHeight(x: number, z: number): HeightSample
 		end
 	end
 
-	local dxPlateau, dzPlateau = x - PLATEAU_CENTER_X, z - PLATEAU_CENTER_Z
-	local distPlateau = math.sqrt(dxPlateau * dxPlateau + dzPlateau * dzPlateau)
-	local isPlateauSlope = distPlateau > PLATEAU_INNER_RADIUS and distPlateau < PLATEAU_RADIUS
+	local yardX, yardZ = yardOffset(x, z)
+	local pastX = math.max(0, math.abs(yardX) - YARD.HalfX - YARD_FLAT_MARGIN) * YARD_BLEND / YARD_SIDE_BLEND
+	local pastZ = math.max(0, math.abs(yardZ) - YARD.HalfZ - YARD_FLAT_MARGIN)
+	local pastYard = math.sqrt(pastX * pastX + pastZ * pastZ)
+	if pastYard < YARD_BLEND then
+		local weight = smoothStep(1 - pastYard / YARD_BLEND)
+		landHeight = landHeight * (1 - weight) + YARD.Height * weight
+	end
+
+	local outside = plateauDistance(x, z)
+	local isPlateauSlope = outside > 0 and outside < PLATEAU_BLEND
 
 	-- Castle road: a level cross-section climbing at a steady grade, with banks wide enough to stay gentle
 	local road: Enum.Material? = nil
@@ -289,6 +371,23 @@ local function sampleHeight(x: number, z: number): HeightSample
 			road = Enum.Material.Cobblestone
 			isPlateauSlope = false
 		end
+	end
+	-- An even ramp from the road up or down to the yard gate, so engines don't meet a lip on either side of it
+	local pastRoad = roadDist - CASTLE_ROAD_HALF_WIDTH
+	local onGateSide = yardZ < -YARD.HalfZ and yardZ > -YARD.HalfZ - YARD.Apron - CASTLE_ROAD_HALF_WIDTH
+	if math.abs(yardX) <= YARD.GateHalf + 4 and onGateSide and pastRoad > 0 and pastRoad < YARD.Apron then
+		landHeight = roadHeight + (YARD.Height - roadHeight) * (pastRoad / YARD.Apron)
+	end
+	-- Keep the verges gentle enough for a siege engine that drifts off the road. The yard floor stays flat apart from
+	-- its two corners nearest the road, which ease towards the road's height.
+	if pastRoad > 0 and along < ROAD_VERGE_FADE_END then
+		local weight = smoothStep((ROAD_VERGE_FADE_END - along) / (ROAD_VERGE_FADE_END - ROAD_VERGE_FADE_START))
+		if math.abs(yardX) <= YARD.HalfX + YARD_FLAT_MARGIN and math.abs(yardZ) <= YARD.HalfZ + YARD_FLAT_MARGIN then
+			weight *= 1 - smoothStep((yardZ + YARD.HalfZ) / 8)
+		end
+		local allowed = pastRoad * ROAD_VERGE_SLOPE
+		local limited = math.clamp(landHeight, roadHeight - allowed, roadHeight + allowed)
+		landHeight += (limited - landHeight) * weight
 	end
 	if not road and distanceToPath(LAKE_PATH_POINTS, x, z) <= LAKE_PATH_HALF_WIDTH then
 		road = Enum.Material.Ground
@@ -310,12 +409,44 @@ local function sampleHeight(x: number, z: number): HeightSample
 		end
 	end
 
+	-- The railway's cutting through the hills below the watchtower: the ground only ever comes down, to just under the
+	-- ballast
+	if x > 190 and x < 345 and z > -180 and z < -120 then
+		local distance, rail = RailLayout.TrackDistance(x, z)
+		if distance < 16 and landHeight > rail - 1.4 then
+			local weight = smoothStep((16 - distance) / 9)
+			landHeight += (rail - 1.4 - landHeight) * weight
+		end
+	end
+	if not road and RailLayout.PathDistance(x, z) <= RailLayout.PathHalfWidth then
+		road = Enum.Material.Cobblestone
+	end
+
+	-- The yard's trodden earth, and the apron from its gate to the road
+	if not road then
+		local inYard = math.abs(yardX) <= YARD.HalfX and math.abs(yardZ) <= YARD.HalfZ
+		local inApron = math.abs(yardX) <= YARD.GateHalf and yardZ < 0 and yardZ >= -YARD.HalfZ - YARD.Apron
+		if inYard or inApron then
+			road = Enum.Material.Ground
+		end
+	end
+
 	-- Boundary rim. The river and lake are carved afterwards, so they still cut through it.
 	local edge = math.min(x - MAP_MIN_X, MAP_MAX_X - x, z - MAP_MIN_Z, MAP_MAX_Z - z)
 	if edge < RIM_WIDTH then
 		local weight = smoothStep((RIM_WIDTH - edge) / (RIM_WIDTH - 6))
 		local hills = RIM_HEIGHT + math.noise(x * 0.03, z * 0.03, 4.5) * 10
 		landHeight = math.min(landHeight + weight * hills, MAP_MAX_Y - 4)
+	end
+
+	-- The outcrop the river springs from
+	local moundDist = math.sqrt((x - SPRING_X) ^ 2 + (z - SPRING_MOUND_Z) ^ 2)
+	if moundDist < 40 then
+		local mound = smoothStep((40 - moundDist) / 24)
+		landHeight += math.max(0, SPRING_MOUND_HEIGHT - landHeight) * mound
+		if moundDist < 34 then
+			isPlateauSlope = true -- bare rock
+		end
 	end
 
 	-- 4. Village pad blending (flat at 0, edges blend over 20 studs)
@@ -354,6 +485,16 @@ local function sampleHeight(x: number, z: number): HeightSample
 				waterSurface = RIVER_SURFACE_Y
 			end
 		end
+	end
+
+	-- North of the source the river's rounded end becomes a narrow gully of ledges cut into the outcrop
+	local north = SPRING_Z - z
+	if north > 4 and moundDist < 48 then
+		local ledge = math.min(springLedge(north), landHeight)
+		local flank = smoothStep((math.abs(x - SPRING_X) - SPRING_GULLY_HALF_WIDTH) / 8)
+		local target = ledge + (landHeight - ledge) * flank
+		groundHeight += (target - groundHeight) * smoothStep((north - 4) / 4)
+		waterSurface = if groundHeight < RIVER_SURFACE_Y then RIVER_SURFACE_Y else nil
 	end
 
 	-- 6. Lake basin carving and water surface
@@ -478,13 +619,17 @@ function TerrainGenerator.IsOpenLand(x: number, z: number, radius: number): bool
 	if math.sqrt((x - LAKE_CENTER_X) ^ 2 + (z - LAKE_CENTER_Z) ^ 2) < LAKE_RADIUS + radius then
 		return false
 	end
-	if math.sqrt((x - PLATEAU_CENTER_X) ^ 2 + (z - PLATEAU_CENTER_Z) ^ 2) < PLATEAU_RADIUS + radius then
+	if plateauDistance(x, z) < PLATEAU_BLEND + radius then
 		return false
 	end
 	if distanceToPath(CASTLE_ROAD_POINTS, x, z) < CASTLE_ROAD_HALF_WIDTH + 8 + radius then
 		return false
 	end
 	if distanceToPath(LAKE_PATH_POINTS, x, z) < LAKE_PATH_HALF_WIDTH + 3 + radius then
+		return false
+	end
+	local yardX, yardZ = yardOffset(x, z)
+	if math.abs(yardX) < YARD.HalfX + radius + 6 and math.abs(yardZ) < YARD.HalfZ + radius + 10 then
 		return false
 	end
 	for _, pad in PADS do

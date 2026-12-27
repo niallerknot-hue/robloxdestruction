@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
+local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
 
 local EconomyManager = {}
@@ -15,6 +16,9 @@ local DATA_STORE_NAME = "DestructionVillagePlayerData_v1"
 -- How long BindToClose waits for saves. Roblox allows 30 seconds.
 local SHUTDOWN_TIMEOUT = 27
 local MAX_SAVED_QUESTS = 10
+-- Ceiling for loaded siege time. Far above MaxStoredSeconds, which only limits dollar rentals, because a paid
+-- grant may pass that cap and must survive a rejoin.
+local MAX_LOADED_SIEGE_SECONDS = SiegeData.MaxStoredSeconds * 100
 -- Session lock: a saved record carries _Lock = { JobId, Time } while a server has it loaded.
 -- A lock this old has missed about three autosaves, so its server is taken to be gone.
 local LOCK_STALE_SECONDS = Constants.Autosave.IntervalSeconds * 3
@@ -39,6 +43,9 @@ type Profile = {
 	saveQueued: boolean, -- a save is waiting in the queue and hasn't read the data yet
 	finalRequested: boolean,
 	nextAutosave: number,
+	-- The siege engine whose rental is running, and when its time was last taken off data.SiegeTime
+	siegeId: string?,
+	siegeSettledAt: number,
 }
 
 -- Only an unpublished place open in Studio: it has no DataStores. A published place has a non-zero PlaceId,
@@ -110,6 +117,10 @@ local profileReleasedEvent = Instance.new("BindableEvent")
 -- Fired as (userId, totalDestroyed) when a loaded player leaves
 EconomyManager.ProfileReleased = profileReleasedEvent.Event
 
+local siegeTimeChangedEvent = Instance.new("BindableEvent")
+-- Fired as (player) after siege time is rented or granted
+EconomyManager.SiegeTimeChanged = siegeTimeChangedEvent.Event
+
 local function getDefaultData(): Types.PlayerData
 	return {
 		Dollars = 0,
@@ -137,6 +148,7 @@ local function getDefaultData(): Types.PlayerData
 			Streak = 0,
 		},
 		ZonesFound = {},
+		SiegeTime = {},
 	}
 end
 
@@ -198,6 +210,21 @@ local function readQuests(value: any): { Types.QuestState }
 	return quests
 end
 
+-- Unknown engines, and anything that isn't a positive finite number, are dropped
+local function readSiegeTime(value: any): { [string]: number }
+	local times: { [string]: number } = {}
+	if type(value) ~= "table" then
+		return times
+	end
+	for engineId in SiegeData.Engines do
+		local seconds = readNumber(value[engineId], 0)
+		if seconds > 0 then
+			times[engineId] = math.min(seconds, MAX_LOADED_SIEGE_SECONDS)
+		end
+	end
+	return times
+end
+
 -- Builds profile data from a stored table. Saves from before a field existed get its default.
 local function readPlayerData(stored: any): Types.PlayerData
 	local data = getDefaultData()
@@ -220,6 +247,7 @@ local function readPlayerData(stored: any): Types.PlayerData
 		data.Daily.Streak = math.floor(readNumber(stored.Daily.Streak, 0))
 	end
 	readFlags(stored.ZonesFound, data.ZonesFound)
+	data.SiegeTime = readSiegeTime(stored.SiegeTime)
 
 	-- Ensure starter items are owned
 	data.OwnedWeapons["sledgehammer"] = true
@@ -373,6 +401,40 @@ local function writeRecord(
 	return success and not refused, success and refused
 end
 
+-- Takes seconds off one engine's stored time and returns what's left
+local function takeSiegeTime(profile: Profile, engineId: string, seconds: number): number
+	local before = profile.data.SiegeTime[engineId] or 0
+	local left = math.max(0, before - seconds)
+	if left > 0 then
+		profile.data.SiegeTime[engineId] = left
+	else
+		-- The type says numbers only; an absent key means no time
+		(profile.data.SiegeTime :: any)[engineId] = nil
+	end
+	if left ~= before then
+		profile.version += 1
+	end
+	return left
+end
+
+-- Takes the time that has passed off the running rental, without a sync or a save. Everything that reads or
+-- saves the time calls this first. Returns the seconds left on the running engine.
+local function settleSiege(profile: Profile): number?
+	local engineId = profile.siegeId
+	if not engineId then
+		return nil
+	end
+	local now = os.clock()
+	local elapsed = math.max(0, now - profile.siegeSettledAt)
+	profile.siegeSettledAt = now
+	return takeSiegeTime(profile, engineId, elapsed)
+end
+
+local function stopSiege(profile: Profile)
+	settleSiege(profile)
+	profile.siegeId = nil
+end
+
 -- Another server has taken this record, so nothing more from this session can be saved
 local function loseLock(profile: Profile)
 	if profile.lockLost then
@@ -399,6 +461,7 @@ local function writeProfile(profile: Profile): boolean
 	local final = profile.finalRequested
 	profile.finalRequested = false
 
+	settleSiege(profile)
 	-- Unchanged profiles are still written by autosave, to keep the lock fresh
 	local version = profile.version
 	if profile.lockLost or (final and profile.finalVersion == version) then
@@ -428,6 +491,7 @@ end
 
 local function releaseProfile(profile: Profile)
 	local userId = profile.player.UserId
+	stopSiege(profile)
 	profiles[userId] = nil
 	profileReleasedEvent:Fire(userId, profile.data.Stats.TotalDestroyed)
 	requestSave(profile, true)
@@ -446,6 +510,7 @@ local function sendToClient(player: Player)
 	if not profile then
 		return
 	end
+	settleSiege(profile)
 	local data = profile.data
 
 	local syncRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.SyncInventory) :: RemoteEvent?
@@ -577,6 +642,8 @@ local function loadProfile(player: Player)
 			finalRequested = false,
 			-- Spread autosaves out across the interval
 			nextAutosave = os.clock() + interval * (0.5 + (userId % 60) / 120),
+			siegeId = nil,
+			siegeSettledAt = 0,
 		}
 		return true
 	end)
@@ -624,6 +691,7 @@ function EconomyManager.Init()
 		closing = true
 		-- Each save runs on its own thread, so players save in parallel
 		for _, profile in profiles do
+			stopSiege(profile)
 			requestSave(profile, true)
 		end
 
@@ -765,6 +833,86 @@ function EconomyManager.EquipAura(player: Player, auraId: string): boolean
 	return true
 end
 
+-- Seconds left per engine, up to date. Nil if the profile isn't loaded.
+function EconomyManager.GetSiegeTime(player: Player): { [string]: number }?
+	local profile = getProfile(player)
+	if not profile then
+		return nil
+	end
+	settleSiege(profile)
+	return table.clone(profile.data.SiegeTime)
+end
+
+-- Starts running down one engine's time, stopping any other. False if there's none left.
+function EconomyManager.StartSiegeClock(player: Player, engineId: string): boolean
+	local profile = getProfile(player)
+	if not profile or closing then
+		return false
+	end
+	stopSiege(profile)
+	if not ((profile.data.SiegeTime[engineId] or 0) > 0) then
+		return false
+	end
+	profile.siegeId = engineId
+	profile.siegeSettledAt = os.clock()
+	return true
+end
+
+-- Seconds left on the running engine, or nil if no clock is running
+function EconomyManager.SettleSiegeClock(player: Player): number?
+	local profile = getProfile(player)
+	return if profile then settleSiege(profile) else nil
+end
+
+function EconomyManager.StopSiegeClock(player: Player)
+	local profile = getProfile(player)
+	if profile then
+		stopSiege(profile)
+	end
+end
+
+-- Takes extra time off the running engine
+function EconomyManager.ChargeSiegeTime(player: Player, seconds: number)
+	local profile = getProfile(player)
+	if profile and seconds > 0 then
+		settleSiege(profile)
+		local engineId = profile.siegeId
+		if engineId then
+			takeSiegeTime(profile, engineId, seconds)
+		end
+	end
+end
+
+-- Takes the dollars and adds the time in one step, so a save always has both or neither
+function EconomyManager.BuySiegeTime(
+	player: Player,
+	engineId: string,
+	seconds: number,
+	price: number
+): "ok" | "unavailable" | "cap" | "dollars"
+	local profile = getProfile(player)
+	if not profile or closing or profile.lockLost then
+		return "unavailable"
+	end
+	if not rawget(SiegeData.Engines, engineId) or not (seconds > 0 and seconds < math.huge) then
+		return "unavailable"
+	end
+	settleSiege(profile)
+	local data = profile.data
+	local stored = data.SiegeTime[engineId] or 0
+	if stored + seconds > SiegeData.MaxStoredSeconds then
+		return "cap"
+	end
+	if not (price >= 0 and data.Dollars >= price) then
+		return "dollars"
+	end
+	data.Dollars -= price
+	data.SiegeTime[engineId] = stored + seconds
+	EconomyManager.Commit(player)
+	siegeTimeChangedEvent:Fire(player)
+	return "ok"
+end
+
 function EconomyManager.HasProcessedReceipt(player: Player, purchaseId: string): boolean
 	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.ProcessedReceipts then
@@ -802,6 +950,7 @@ function EconomyManager.SaveRobuxPurchase(
 	local userId = player.UserId
 	-- Queued behind earlier saves, and ahead of any later one (including the leave save)
 	local success = runQueued(userId, function(): boolean
+		settleSiege(profile)
 		local copy = deepCopyPlayerData(profile.data)
 		if not applyGrant(copy) then
 			warn(string.format("[EconomyManager] Grant failed for UserId %d, purchaseId %s", userId, purchaseId))
@@ -825,12 +974,15 @@ function EconomyManager.SaveRobuxPurchase(
 
 		-- R2: Apply grant to live profile without replacing it. This also runs if the player has left,
 		-- so the queued leave save keeps the grant.
+		-- Settled first, so time that passed before the grant isn't taken out of it
+		settleSiege(profile)
 		applyGrant(profile.data)
 		local liveReceipts: { [string]: boolean } = profile.data.ProcessedReceipts or {}
 		liveReceipts[purchaseId] = true
 		profile.data.ProcessedReceipts = liveReceipts
 		profile.version += 1
 		syncToClient(player)
+		siegeTimeChangedEvent:Fire(player)
 		return true
 	end)
 

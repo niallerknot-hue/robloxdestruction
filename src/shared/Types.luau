@@ -62,12 +62,32 @@ export type QuestState = {
 	Reward: number,
 }
 
+-- One recording of a sound. Times are seconds into the file.
+export type SoundVariant = {
+	Id: string,
+	Start: number, -- the lead-in to skip; for a loop, where the loop region begins
+	End: number?, -- where it has faded out; for a loop, where the loop region ends
+	Gain: number, -- levels this recording against the others, from its measured peak
+}
+
+export type SoundEntry = {
+	Variants: { SoundVariant },
+	Volume: number,
+	PitchMin: number,
+	PitchMax: number,
+	MaxLength: number, -- seconds before it is faded out. Ignored for loops
+	Priority: number, -- a full mixer stops the lowest, oldest voice first
+	MaxCopies: number,
+	MinInterval: number?, -- between two plays from one source
+	Fallback: string?, -- entry to use if none of the variants load
+}
+
 -- One entry in the PlayDestructionFX batch
 export type DestructionFxEvent = {
 	Position: Vector3,
 	Color: Color3,
 	Material: Enum.Material,
-	Count: number, -- how many broken parts this entry stands for
+	Count: number, -- broken parts this entry stands for. 0: a part was struck and damaged, and nothing broke
 }
 
 -- Fired once per attack that broke at least one part
@@ -109,6 +129,50 @@ export type PlayerData = {
 		Streak: number,
 	},
 	ZonesFound: { [string]: boolean },
+	SiegeTime: { [string]: number }, -- seconds left per siege engine id
+}
+
+export type SiegeSegment = {
+	Id: string,
+	Label: string,
+	Minutes: number,
+	PriceFactor: number,
+}
+
+export type SiegeEngineInfo = {
+	Id: string,
+	Name: string,
+	Description: string,
+	Damage: number,
+	Radius: number,
+	Cooldown: number,
+	MinRange: number,
+	MaxRange: number, -- 0 for engines that strike straight ahead
+	LaunchSpeed: number,
+	DriveSpeed: number,
+	TurnRate: number,
+	PricePerMinute: number,
+	RobuxMinutes: number,
+	PriceRobux: number,
+	DevProductId: number, -- 0 until the product exists; the Robux button stays hidden
+}
+
+-- Sent to the player whenever their siege state changes
+export type SiegeStatus = {
+	ActiveId: string?, -- the engine standing in the world
+	Model: Model?,
+	Remaining: { [string]: number }, -- seconds left per engine, at ServerTime
+	ServerTime: number, -- workspace:GetServerTimeNow()
+}
+
+-- Sent to every client for one shot. Position at t is Origin + Velocity * t - (0, Gravity * t^2 / 2, 0)
+export type SiegeShot = {
+	EngineId: string,
+	Model: Model?,
+	Origin: Vector3,
+	Velocity: Vector3,
+	FlightTime: number,
+	Impact: Vector3,
 }
 
 return {}

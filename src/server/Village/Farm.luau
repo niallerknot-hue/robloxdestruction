@@ -87,7 +87,7 @@ local function barn(parent: Instance, origin: CFrame)
 	end
 	local random = Random.new(1485)
 	for i = 0, 4 do
-		bale(Vector3.new(-random:NextInteger(17, 21), 1.5, -14 + i * 6.5))
+		bale(Vector3.new(random:NextInteger(17, 19), 1.5, -14 + i * 6.5))
 	end
 	for _, at in { Vector3.new(10, 1.5, -15), Vector3.new(10, 4.5, -15), Vector3.new(5.5, 1.5, -15) } do
 		bale(at)
@@ -145,7 +145,88 @@ local function windmill(parent: Instance, origin: CFrame)
 	end
 end
 
+-- A paddock beside the barn and a few things by its front wall, clear of the doorway and the streets.
+-- Offsets are from the barn's centre: its front wall is at z = 18, its east wall at x = 14.
+local function farmyard(parent: Instance, origin: CFrame)
+	local site = Builder.NewSite(parent, origin, "farm_yard", "Farm Yard", 30, 0)
+	local rail = Color3.fromRGB(128, 96, 62)
+	local function piece(name: string, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material)
+		Builder.Part(site, name, size, cf, color, material, { health = 30, reward = 4, structural = true })
+	end
+
+	-- Post and rail paddock, with a gap to walk in on the south side
+	local function run(from: Vector2, to: Vector2)
+		local along = to - from
+		local count = math.ceil(along.Magnitude / 5)
+		for i = 0, count do
+			local spot = from + along * (i / count)
+			piece("PaddockPost", Vector3.new(0.6, 3, 0.6), CFrame.new(spot.X, 1.5, spot.Y), rail, Enum.Material.Wood)
+		end
+		for i = 1, count do
+			local spot = from + along * ((i - 0.5) / count)
+			local turn = CFrame.Angles(0, math.atan2(-along.Y, along.X), 0)
+			for _, y in { 1.3, 2.4 } do
+				local size = Vector3.new(along.Magnitude / count, 0.3, 0.25)
+				piece("PaddockRail", size, CFrame.new(spot.X, y, spot.Y) * turn, rail, Enum.Material.WoodPlanks)
+			end
+		end
+	end
+	run(Vector2.new(22, -17), Vector2.new(33, -17))
+	run(Vector2.new(33, -17), Vector2.new(33, 12))
+	run(Vector2.new(22, -17), Vector2.new(22, 12))
+	run(Vector2.new(22, 12), Vector2.new(24.5, 12))
+	run(Vector2.new(30.5, 12), Vector2.new(33, 12))
+
+	-- Water troughs: one in the paddock, one beside the barn doors
+	for _, at in { Vector3.new(30, 0, -6), Vector3.new(-11.5, 0, 19.7) } do
+		local long = if at.X > 0 then CFrame.Angles(0, math.pi / 2, 0) else CFrame.identity
+		local cf = CFrame.new(at) * long
+		piece("Trough", Vector3.new(4.6, 1.2, 1.6), cf * CFrame.new(0, 0.6, 0), WOOD, Enum.Material.WoodPlanks)
+		local water = cf * CFrame.new(0, 1.25, 0)
+		piece("TroughWater", Vector3.new(4.2, 0.1, 1.2), water, Color3.fromRGB(70, 130, 170), Enum.Material.Glass)
+	end
+
+	for _, at in
+		{
+			Vector3.new(27, 1.25, -13),
+			Vector3.new(30.4, 1.25, -13),
+			Vector3.new(28.7, 3.75, -13),
+			Vector3.new(11, 1.25, 20),
+		}
+	do
+		piece("HayBale", Vector3.new(3.2, 2.5, 2.4), CFrame.new(at), HAY, Enum.Material.Fabric)
+	end
+	Builder.Barrel(site, "FarmBarrel", Vector3.new(13.6, 1.5, 20), 2, 3, WOOD)
+
+	-- Woodpile behind the barn
+	for _, at in
+		{
+			Vector3.new(-6, 0.7, -20),
+			Vector3.new(-6, 0.7, -21.4),
+			Vector3.new(-6, 1.85, -20.7),
+			Vector3.new(6, 0.7, -20),
+			Vector3.new(6, 0.7, -21.4),
+			Vector3.new(6, 1.85, -20.7),
+		}
+	do
+		local options = { health = 30, reward = 3, structural = true, shape = Enum.PartType.Cylinder }
+		Builder.Part(site, "Log", Vector3.new(5, 1.4, 1.4), CFrame.new(at), WOOD, Enum.Material.Wood, options)
+	end
+
+	-- Bushes along the south edge of the field
+	for _, spot in { Vector2.new(9, 29), Vector2.new(15, 28), Vector2.new(26, 17), Vector2.new(-11.5, -20) } do
+		for i, size in { 2.6, 1.8 } do
+			local cf = CFrame.new(spot.X + (i - 1) * 1.7, size * 0.4, spot.Y)
+			local options = { health = 20, reward = 2, shape = Enum.PartType.Ball, walkThrough = true }
+			local size3 = Vector3.new(size, size, size)
+			local green = Color3.fromRGB(58, 102, 44)
+			Builder.Part(site, "Bush", size3, cf, green, Enum.Material.LeafyGrass, options)
+		end
+	end
+end
+
 function Farm.Build(parent: Instance, centre: CFrame)
+	farmyard(parent, centre)
 	barn(parent, centre)
 	windmill(parent, centre * CFrame.new(45, 0, 0))
 end

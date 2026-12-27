@@ -8,6 +8,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Constants = require(Shared:WaitForChild("Constants"))
 local Types = require(Shared:WaitForChild("Types"))
 local WeaponData = require(Shared:WaitForChild("WeaponData"))
+local RailData = require(Shared:WaitForChild("RailData"))
+local BalloonData = require(Shared:WaitForChild("BalloonData"))
 local CollisionManager = require(script.Parent.CollisionManager)
 local EconomyManager = require(script.Parent.EconomyManager)
 
@@ -28,6 +30,10 @@ local FX_CLUSTER_RADIUS = 8
 local ALIGNED_ZERO = 0.02
 local ALIGNED_ONE = 0.999
 local OCCUPIED_MARGIN = Vector3.new(1, 3, 1)
+-- Whoever is driving from one of these seats can't swing or shoot. Passengers can.
+local DRIVING_SEATS = { "SiegeSeat", RailData.SeatAttribute, BalloonData.HelmAttribute }
+-- Smaller structures, like lamp posts, don't count towards "level buildings" contracts
+local MIN_LEVELLED_PARTS = 30
 
 local DestructionEngine = {}
 
@@ -92,8 +98,20 @@ type Attack = {
 	SpawnedFragments: boolean,
 }
 
+-- What deals the damage: a weapon or a siege engine
+export type DamageSource = {
+	Id: string,
+	Damage: number,
+	Radius: number,
+	AlwaysFx: boolean, -- send PlayDestructionFX even if nothing broke
+}
+
 type Fragment = { Part: BasePart, ExpiresAt: number }
 type Faller = { Record: PartRecord, Generation: number, ExpiresAt: number }
+
+-- Things outside the part registry that can be damaged, told about every hit
+export type DamageTarget = (player: Player, source: DamageSource, hitPosition: Vector3) -> ()
+local damageTargets: { DamageTarget } = {}
 
 local registeredParts: { [BasePart]: PartRecord } = {}
 local registeredStructures: { [string]: StructureRecord } = {}
@@ -868,14 +886,25 @@ local function isOccupied(struct: StructureRecord): boolean
 		end
 		local position = root.Position
 		if
-			position.X >= low.X
-			and position.X <= high.X
-			and position.Y >= low.Y
-			and position.Y <= high.Y
-			and position.Z >= low.Z
-			and position.Z <= high.Z
+			position.X < low.X
+			or position.X > high.X
+			or position.Y < low.Y
+			or position.Y > high.Y
+			or position.Z < low.Z
+			or position.Z > high.Z
 		then
-			return true
+			continue
+		end
+		-- Near the structure. Its box can be huge and mostly empty, so test the missing parts that are coming back.
+		for _, record in struct.Records do
+			if not record.OriginalCanCollide or (record.CurrentHealth > 0 and record.Part.Parent) then
+				continue
+			end
+			local reach = worldHalfExtent(record.OriginalCFrame, record.OriginalSize) + OCCUPIED_MARGIN
+			local offset = position - record.OriginalCFrame.Position
+			if math.abs(offset.X) <= reach.X and math.abs(offset.Y) <= reach.Y and math.abs(offset.Z) <= reach.Z then
+				return true
+			end
 		end
 	end
 	return false
@@ -927,7 +956,7 @@ end
 -- One payment, one FX batch and one event for everything the attack broke
 local function resolveAttack(
 	player: Player,
-	weapon: Types.WeaponInfo,
+	source: DamageSource,
 	attack: Attack,
 	levelled: { string },
 	damageDealt: number
@@ -938,7 +967,7 @@ local function resolveAttack(
 	if attack.DestroyedCount > 0 then
 		local baseDollars = math.floor(attack.DirectDollars + attack.CollapseDollars)
 		local result: Types.AttackSummary = {
-			WeaponId = weapon.Id,
+			WeaponId = source.Id,
 			Position = hitPosition,
 			DestroyedCount = attack.DestroyedCount,
 			BaseDollars = baseDollars,
@@ -962,8 +991,8 @@ local function resolveAttack(
 	end
 
 	local fxRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.PlayDestructionFX) :: RemoteEvent?
-	if fxRemote and (#attack.FxEvents > 0 or weapon.AimMode == "Mouse") then
-		fxRemote:FireAllClients(attack.FxEvents, hitPosition, weapon.Id)
+	if fxRemote and (#attack.FxEvents > 0 or source.AlwaysFx) then
+		fxRemote:FireAllClients(attack.FxEvents, hitPosition, source.Id, player.UserId)
 	end
 
 	local damageRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.DamageDealt) :: RemoteEvent?
@@ -1032,6 +1061,15 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 	if not rootPart or not humanoid or not (humanoid.Health > 0) then
 		return
 	end
+	-- A siege engine fires instead, and cart drivers and balloon pilots have their hands full
+	local seatPart = humanoid.SeatPart
+	if seatPart then
+		for _, attribute in DRIVING_SEATS do
+			if seatPart:GetAttribute(attribute) == true then
+				return
+			end
+		end
+	end
 
 	local playerData = EconomyManager.GetPlayerData(player)
 	local weaponId = if playerData then playerData.EquippedWeapon else "sledgehammer"
@@ -1081,9 +1119,30 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 		hitPosition = traceShot(rootPart.Position, hitPosition)
 	end
 
+	DestructionEngine.Strike(player, {
+		Id = weapon.Id,
+		Damage = weapon.Damage,
+		Radius = weapon.Radius,
+		AlwaysFx = weapon.AimMode == "Mouse",
+	}, hitPosition)
+end
+
+function DestructionEngine.AddDamageTarget(target: DamageTarget)
+	table.insert(damageTargets, target)
+end
+
+-- The point on a part, taken as a box, that is closest to a position
+local function closestPoint(cframe: CFrame, size: Vector3, position: Vector3): Vector3
+	local offset = cframe:PointToObjectSpace(position)
+	local half = size / 2
+	return cframe:PointToWorldSpace(offset:Max(-half):Min(half))
+end
+
+-- Damages everything around a point and pays the player. Callers have already checked that the hit is allowed.
+function DestructionEngine.Strike(player: Player, source: DamageSource, hitPosition: Vector3)
 	local hitParts: { BasePart } = {}
 	if #roots > 0 then
-		hitParts = workspace:GetPartBoundsInRadius(hitPosition, weapon.Radius, overlapParams)
+		hitParts = workspace:GetPartBoundsInRadius(hitPosition, source.Radius, overlapParams)
 	end
 	if #hitParts >= Destruction.MaxBricksPerAttack then
 		warn("[DestructionEngine] attack hit the brick limit")
@@ -1102,8 +1161,11 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 		Debris = {},
 		SpawnedFragments = false,
 	}
-	local radius = math.max(0.1, weapon.Radius)
+	local radius = math.max(0.1, source.Radius)
 	local damageDealt = 0
+	-- The closest part that took damage and survived, shown if nothing breaks
+	local struck: Types.DestructionFxEvent? = nil
+	local struckDistance = math.huge
 	local hitStructures: { [StructureRecord]: boolean } = {}
 	local dirtyStructures: { [StructureRecord]: boolean } = {}
 
@@ -1119,7 +1181,7 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 
 		local fraction = math.clamp((part.Position - hitPosition).Magnitude / radius, 0, 1)
 		local falloff = 1 - (1 - Destruction.FalloffMin) * fraction
-		local damage = math.max(1, math.floor(weapon.Damage * falloff + 0.5))
+		local damage = math.max(1, math.floor(source.Damage * falloff + 0.5))
 
 		damageDealt += math.min(damage, record.CurrentHealth)
 		record.CurrentHealth -= damage
@@ -1134,6 +1196,17 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 			breakHit(attack, record)
 		else
 			updatePartDamageVisual(record)
+			local point = closestPoint(part.CFrame, part.Size, hitPosition)
+			local away = (point - hitPosition).Magnitude
+			if away < struckDistance then
+				struckDistance = away
+				struck = {
+					Position = point,
+					Color = record.OriginalColor,
+					Material = record.OriginalMaterial,
+					Count = 0,
+				}
+			end
 		end
 	end
 
@@ -1143,13 +1216,23 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 
 	local levelled: { string } = {}
 	for struct in hitStructures do
-		if checkRegenThreshold(struct) then
+		if checkRegenThreshold(struct) and #struct.Records >= MIN_LEVELLED_PARTS then
 			table.insert(levelled, struct.Name)
 		end
 	end
 
+	-- A hit that only damaged still has to be heard and seen
+	if struck and attack.DestroyedCount == 0 then
+		table.insert(attack.FxEvents, struck)
+	end
+
 	scheduleCleanup(attack)
-	resolveAttack(player, weapon, attack, levelled, damageDealt)
+	resolveAttack(player, source, attack, levelled, damageDealt)
+
+	for _, target in damageTargets do
+		-- On its own thread, so an error in one can't undo or block an attack
+		task.spawn(target, player, source, hitPosition)
+	end
 end
 
 return DestructionEngine

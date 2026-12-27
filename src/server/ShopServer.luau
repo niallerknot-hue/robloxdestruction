@@ -6,6 +6,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 local ShopData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ShopData"))
+local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
 local EconomyManager = require(script.Parent.EconomyManager)
 local WeaponModels = require(script.Parent.WeaponModels)
 
@@ -251,12 +252,30 @@ end
 function ShopServer.GrantRobuxPurchase(player: Player, productId: number, purchaseId: string): boolean
 	-- Check Currency Packs
 	for _, pack in ShopData.CurrencyPacks do
-		if pack.DevProductId == productId then
+		if pack.DevProductId > 0 and pack.DevProductId == productId then
 			return EconomyManager.SaveRobuxPurchase(player, purchaseId, function(copy)
 				copy.Dollars += pack.Dollars
 				copy.Stats.TotalEarnings += pack.Dollars
 				return true
 			end)
+		end
+	end
+
+	-- Siege rentals. A paid grant adds to the stored time and ignores the dollar rental cap.
+	for engineId, engine in SiegeData.Engines do
+		if engine.DevProductId > 0 and engine.DevProductId == productId then
+			local saved = EconomyManager.SaveRobuxPurchase(player, purchaseId, function(copy)
+				copy.SiegeTime[engineId] = (copy.SiegeTime[engineId] or 0) + engine.RobuxMinutes * 60
+				return true
+			end)
+			if saved then
+				local remote = ReplicatedStorage:FindFirstChild(Constants.Remotes.NotifyMessage) :: RemoteEvent?
+				if remote and player:IsDescendantOf(Players) then
+					local message = string.format("%d minutes of %s added!", engine.RobuxMinutes, engine.Name)
+					remote:FireClient(player, message, "success")
+				end
+			end
+			return saved
 		end
 	end
 

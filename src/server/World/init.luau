@@ -1,13 +1,17 @@
 --!strict
--- The areas beyond the village: castle, market town, waterfront, hills and countryside.
+-- The areas beyond the village: castle, market town, waterfront, hills, countryside, the railway and the balloon field.
 local Workspace = game:GetService("Workspace")
 
 local DestructionEngine = require(script.Parent.DestructionEngine)
 local TerrainGenerator = require(script.Parent.TerrainGenerator)
+local BalloonField = require(script.BalloonField)
 local Castle = require(script.Castle)
 local Countryside = require(script.Countryside)
+local GrandCentral = require(script.GrandCentral)
 local Hills = require(script.Hills)
 local MarketTown = require(script.MarketTown)
+local Railway = require(script.Railway)
+local SiegeYard = require(script.SiegeYard)
 local Waterfront = require(script.Waterfront)
 
 local World = {}
@@ -16,8 +20,12 @@ local AREAS: { { Name: string, Build: (Instance) -> () } } = {
 	{ Name = "Castle", Build = Castle.Build },
 	{ Name = "MarketTown", Build = MarketTown.Build },
 	{ Name = "Waterfront", Build = Waterfront.Build },
+	{ Name = "SiegeYard", Build = SiegeYard.Build },
 	{ Name = "Hills", Build = Hills.Build },
 	{ Name = "Countryside", Build = Countryside.Build },
+	{ Name = "Railway", Build = Railway.Build },
+	{ Name = "GrandCentral", Build = GrandCentral.Build },
+	{ Name = "BalloonField", Build = BalloonField.Build },
 }
 
 local function countParts(root: Instance): number

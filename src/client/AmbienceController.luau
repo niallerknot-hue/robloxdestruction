@@ -66,15 +66,11 @@ local function addLantern(instance: Instance)
 	if #lanterns >= MAX_LANTERNS or not string.find(instance.Name, "Lantern", 1, true) then
 		return
 	end
-	local part: BasePart? = nil
-	if instance:IsA("BasePart") then
-		part = instance
-	elseif instance:IsA("Model") then
-		part = instance:FindFirstChildWhichIsA("BasePart", true)
-	end
-	if not part or part:FindFirstChild("LanternGlow") then
+	-- Parts only: a "...Lantern" model would light its iron post and use up the cap
+	if not instance:IsA("BasePart") or instance:FindFirstChild("LanternGlow") then
 		return
 	end
+	local part: BasePart = instance
 	local debris = workspace:FindFirstChild("DestructionDebris")
 	if debris and part:IsDescendantOf(debris) then
 		return
@@ -139,6 +135,10 @@ function AmbienceController.Init()
 	rays.Intensity = 0.08
 	rays.Spread = 0.7
 
+	-- Night keeps its blue cast, but stays light enough to see the ground
+	local dayAmbient = Lighting.Ambient
+	local nightAmbient = Color3.fromRGB(92, 100, 132)
+
 	local clouds: Clouds = effect("Clouds", "GameClouds", workspace.Terrain)
 	clouds.Cover = 0.55
 	clouds.Density = 0.6
@@ -158,8 +158,10 @@ function AmbienceController.Init()
 			local clock = clockTimeAt(workspace:GetServerTimeNow())
 			local night = nightAmount(clock)
 			Lighting.ClockTime = clock
-			Lighting.Brightness = 2.4 - 1.2 * night
-			Lighting.OutdoorAmbient = Color3.fromRGB(135, 130, 125):Lerp(Color3.fromRGB(70, 80, 115), night)
+			Lighting.Brightness = 2.4 - 0.7 * night
+			Lighting.Ambient = dayAmbient:Lerp(nightAmbient, night)
+			Lighting.OutdoorAmbient = Color3.fromRGB(135, 130, 125):Lerp(Color3.fromRGB(115, 126, 164), night)
+			grade.Brightness = 0.03 * night
 			atmosphere.Color = Color3.fromRGB(200, 205, 215):Lerp(Color3.fromRGB(65, 75, 110), night)
 			atmosphere.Decay = Color3.fromRGB(150, 130, 110):Lerp(Color3.fromRGB(30, 35, 60), night)
 			grade.TintColor = Color3.fromRGB(255, 248, 236):Lerp(Color3.fromRGB(205, 215, 255), night)

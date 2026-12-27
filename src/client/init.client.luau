@@ -1,14 +1,20 @@
 --!strict
 local AmbienceController = require(script.AmbienceController)
+local BalloonController = require(script.BalloonController)
 local CombatController = require(script.CombatController)
+local RailController = require(script.RailController)
 local SoundController = require(script.SoundController)
 local UIController = require(script.UIController)
 local VFXController = require(script.VFXController)
+local WeaponMemory = require(script.WeaponMemory)
 
 SoundController.Init()
 AmbienceController.Init()
 CombatController.Init()
 VFXController.Init()
 UIController.Init()
+WeaponMemory.Init()
+RailController.Init()
+BalloonController.Init()
 
 print("[Client] Destruction Game client fully initialized!")

@@ -1,56 +1,42 @@
 --!strict
--- Castle Greywall on the eastern plateau: curtain walls, towers, gatehouse, keep, great hall, chapel and courtyard.
+-- Castle Greywall on the eastern plateau. The Lower Court is built here: curtain walls, towers, gatehouse, great
+-- hall, chapel and courtyard. The great walls, the courts behind it and the keep have modules of their own.
+local CastleKit = require(script.Parent.CastleKit)
+local CourtDressing = require(script.Parent.CourtDressing)
+local GreatCourts = require(script.Parent.GreatCourts)
+local GreatKeep = require(script.Parent.GreatKeep)
+local GreatWalls = require(script.Parent.GreatWalls)
 local PartBuilder = require(script.Parent.PartBuilder)
 
 local Castle = {}
 
-local ZONE = "Castle"
-local FLOOR = 35.2 -- top of the bailey paving
+local FLOOR = CastleKit.FLOOR
 local WEST, EAST = 447, 543 -- curtain wall centre lines
 local NORTH, SOUTH = -127, -43
 local WALL_HEIGHT = 20
 local WALL_THICKNESS = 4
 local TOWER_APOTHEM = 6
-local GATE_Z = -85
+local GATE_Z = CastleKit.GATE_Z
 local GATE_HALF = 8
-local KEEP_X, KEEP_Z = 520, -85
 
-local STONE = Color3.fromRGB(148, 142, 132)
-local STONE_DARK = Color3.fromRGB(108, 104, 100)
-local STONE_WARM = Color3.fromRGB(166, 150, 128)
-local SLATE_BLUE = Color3.fromRGB(62, 78, 112)
-local ROOF_RED = Color3.fromRGB(128, 58, 48)
-local OAK = Color3.fromRGB(88, 58, 36)
-local CRIMSON = Color3.fromRGB(160, 30, 38)
-local GOLD = Color3.fromRGB(214, 170, 60)
-local PAVING = Color3.fromRGB(122, 116, 106)
+local STONE = CastleKit.STONE
+local STONE_DARK = CastleKit.STONE_DARK
+local STONE_WARM = CastleKit.STONE_WARM
+local SLATE_BLUE = CastleKit.SLATE_BLUE
+local ROOF_RED = CastleKit.ROOF_RED
+local OAK = CastleKit.OAK
+local CRIMSON = CastleKit.CRIMSON
+local GOLD = CastleKit.GOLD
 
 local QUARTER = CFrame.Angles(0, math.pi / 2, 0)
 local TURNED = CFrame.Angles(0, math.pi, 0)
 
-type Openings = { { MinX: number, MaxX: number, MinY: number, MaxY: number } }
+type Openings = CastleKit.Openings
 
-local function at(x: number, y: number, z: number): CFrame
-	return CFrame.new(x, y, z)
-end
-
-local function structure(parent: Instance, id: string, name: string): PartBuilder.Structure
-	return PartBuilder.Structure(parent, id, name, ZONE, FLOOR, 60)
-end
-
--- A banner hanging on a wall; cf is its centre, facing local Z
-local function banner(s: PartBuilder.Structure, cf: CFrame)
-	PartBuilder.Piece(s, "Banner", Vector3.new(3, 7, 0.25), cf, CRIMSON, Enum.Material.Fabric, "Timber")
-	PartBuilder.Piece(
-		s,
-		"BannerDevice",
-		Vector3.new(1.6, 1.6, 0.35),
-		cf * CFrame.new(0, 1, 0) * CFrame.Angles(0, 0, math.pi / 4),
-		GOLD,
-		Enum.Material.Fabric,
-		"Timber"
-	)
-end
+local at = CastleKit.at
+local banner = CastleKit.banner
+local hallWalls = CastleKit.roomWalls
+local structure = CastleKit.structure
 
 local function curtainWall(parent: Instance, id: string, name: string, centre: CFrame, length: number)
 	local s = structure(parent, id, name)
@@ -71,28 +57,16 @@ local function curtainWall(parent: Instance, id: string, name: string, centre: C
 		5,
 		slits
 	)
-	-- Projecting wall-walk course, then battlements on the outer edge
-	local pieces = math.ceil(length / 7)
-	for i = 1, pieces do
-		PartBuilder.Piece(
-			s,
-			"WallWalk",
-			Vector3.new(length / pieces, 1, WALL_THICKNESS + 1),
-			centre * CFrame.new(-length / 2 + (i - 0.5) * length / pieces, WALL_HEIGHT + 0.5, 0.3),
-			STONE_DARK,
-			Enum.Material.Slate,
-			"CastleStone"
-		)
-	end
-	PartBuilder.Merlons(
-		s,
-		centre * CFrame.new(0, WALL_HEIGHT + 1, WALL_THICKNESS / 2),
-		length,
-		1.4,
-		STONE,
-		Enum.Material.Cobblestone,
-		"CastleStone"
+	-- The walk is never destructible; the battlements stand on its outer edge
+	PartBuilder.Solid(
+		s.Model,
+		"WallWalk",
+		Vector3.new(length, 1, 5.8),
+		centre * CFrame.new(0, WALL_HEIGHT + 0.5, -0.1),
+		STONE_DARK,
+		Enum.Material.Slate
 	)
+	CastleKit.parapet(s, centre * CFrame.new(0, WALL_HEIGHT + 1, WALL_THICKNESS / 2), length, STONE)
 	-- Buttresses on the outer face
 	for i = 1, count - 1 do
 		for level, depth in { 2.2, 1.4 } do
@@ -109,13 +83,33 @@ local function curtainWall(parent: Instance, id: string, name: string, centre: C
 	end
 end
 
+-- A ledge round the inner corner of an octagonal tower, so the walk carries on past it. z is its two edges.
+local function balcony(parent: Instance, z0: number, z1: number)
+	CastleKit.block(
+		parent,
+		"TowerBalcony",
+		450,
+		458,
+		FLOOR + WALL_HEIGHT,
+		FLOOR + WALL_HEIGHT + 1,
+		z0,
+		z1,
+		STONE_DARK,
+		Enum.Material.Slate
+	)
+end
+
+-- Five steps from a lower wall walk up into one of the middle wall's towers
+local function towerSteps(parent: Instance, z: number)
+	local foot = Vector3.new(531, 0, z)
+	CastleKit.stair(parent, foot, Vector3.new(1, 0, 0), FLOOR + WALL_HEIGHT + 1, CastleKit.WALK, 4.3, 1, 1)
+end
+
 local function buildWallsAndTowers(parent: Instance)
-	local midX, midZ = (WEST + EAST) / 2, (NORTH + SOUTH) / 2
-	local alongX = EAST - WEST - TOWER_APOTHEM * 2
-	local alongZ = SOUTH - NORTH - TOWER_APOTHEM * 2
-	curtainWall(parent, "castle_wall_north", "North Wall", at(midX, FLOOR, NORTH) * TURNED, alongX)
-	curtainWall(parent, "castle_wall_south", "South Wall", at(midX, FLOOR, SOUTH), alongX)
-	curtainWall(parent, "castle_wall_east", "East Wall", at(EAST, FLOOR, midZ) * QUARTER, alongZ)
+	-- The north and south walls run into the square towers of the great middle wall, which GreatWalls builds
+	local west, east = WEST + TOWER_APOTHEM, EAST - 7
+	curtainWall(parent, "castle_wall_north", "North Wall", at((west + east) / 2, FLOOR, NORTH) * TURNED, east - west)
+	curtainWall(parent, "castle_wall_south", "South Wall", at((west + east) / 2, FLOOR, SOUTH), east - west)
 	-- West side, either side of the gatehouse
 	local gateEdge = GATE_HALF + 8
 	local segments = {
@@ -127,10 +121,10 @@ local function buildWallsAndTowers(parent: Instance)
 		curtainWall(parent, segment.Id, "West Wall", centre, segment.To - segment.From)
 	end
 
-	for i, corner in { { WEST, NORTH }, { EAST, NORTH }, { EAST, SOUTH }, { WEST, SOUTH } } do
+	for _, corner in { { Id = 1, Z = NORTH }, { Id = 4, Z = SOUTH } } do
 		PartBuilder.Tower(
-			structure(parent, "castle_tower_" .. i, "Castle Tower"),
-			at(corner[1], FLOOR, corner[2]),
+			structure(parent, "castle_tower_" .. corner.Id, "Castle Tower"),
+			at(WEST, FLOOR, corner.Z),
 			TOWER_APOTHEM,
 			28,
 			STONE,
@@ -139,19 +133,28 @@ local function buildWallsAndTowers(parent: Instance)
 			SLATE_BLUE
 		)
 	end
+	balcony(parent, NORTH + 3, NORTH + 11)
+	balcony(parent, SOUTH - 11, SOUTH - 3)
+	towerSteps(parent, NORTH + 0.85)
+	towerSteps(parent, SOUTH - 0.85)
+
+	-- Up from the yard to the middle wall walk, either side of the gate
+	for _, z in { -106, -64 } do
+		CastleKit.stair(parent, Vector3.new(506.25, 0, z), Vector3.new(1, 0, 0), FLOOR, CastleKit.WALK, 4, 1.15, 5)
+	end
 end
 
 local function buildGatehouse(parent: Instance)
 	local s = structure(parent, "castle_gatehouse", "Gatehouse")
 	local x0, x1 = 445, 455
-	local midX, height = (x0 + x1) / 2, 28
+	local midX, height = (x0 + x1) / 2, 36
 
 	for _, side in { -1, 1 } do
 		local z = GATE_Z + side * (GATE_HALF + 4)
 		local function wall(cf: CFrame, length: number, slit: boolean)
 			local openings: Openings = {}
 			if slit then
-				table.insert(openings, PartBuilder.Opening(0, 0.9, 12, 5))
+				table.insert(openings, PartBuilder.Opening(0, 0.9, 14, 5))
 			end
 			PartBuilder.Wall(s, cf, length, height, 1.5, STONE, Enum.Material.Cobblestone, "CastleStone", 6, openings)
 		end
@@ -179,14 +182,14 @@ local function buildGatehouse(parent: Instance)
 				"CastleStone"
 			)
 		end
-		banner(s, at(x0 - 0.1, FLOOR + 20, z) * QUARTER)
+		banner(s, at(x0 - 0.1, FLOOR + 27, z) * QUARTER)
 		-- Stepped corbels rounding off the archway
 		for step, size in { 1.2, 2.6 } do
 			PartBuilder.Piece(
 				s,
 				"Corbel",
 				Vector3.new(10, 1.5, size),
-				at(midX, FLOOR + 14 - 1.5 * (2 - step) - 0.75, GATE_Z + side * (GATE_HALF - size / 2)),
+				at(midX, FLOOR + 21 - 1.5 * (2 - step) - 0.75, GATE_Z + side * (GATE_HALF - size / 2)),
 				STONE_DARK,
 				Enum.Material.Cobblestone,
 				"CastleStone"
@@ -195,10 +198,10 @@ local function buildGatehouse(parent: Instance)
 		PartBuilder.LanternPost(s, at(x0 - 1.5, FLOOR, GATE_Z + side * (GATE_HALF + 1.5)), 8)
 	end
 
-	-- Bridge over the passage: 14 studs clear, 11 under the corbels
+	-- Bridge over the passage: 21 studs up, so there are 19 clear beneath the portcullis
 	PartBuilder.Panel(
 		s,
-		at(midX, FLOOR + 17, GATE_Z),
+		at(midX, FLOOR + 24, GATE_Z),
 		Vector3.new(10, 6, GATE_HALF * 2),
 		STONE_WARM,
 		Enum.Material.Cobblestone,
@@ -207,226 +210,29 @@ local function buildGatehouse(parent: Instance)
 	)
 	PartBuilder.Merlons(
 		s,
-		at(x0 + 0.7, FLOOR + 20, GATE_Z) * QUARTER,
+		at(x0 + 0.7, FLOOR + 27, GATE_Z) * QUARTER,
 		GATE_HALF * 2,
 		1.4,
 		STONE,
 		Enum.Material.Cobblestone,
 		"CastleStone"
 	)
-	-- Raised portcullis
-	for offset = -6, 6, 2 do
-		PartBuilder.Piece(
-			s,
-			"Portcullis",
-			Vector3.new(0.4, 3, 0.4),
-			at(x0 + 2, FLOOR + 12.5, GATE_Z + offset),
-			Color3.fromRGB(52, 52, 58),
-			Enum.Material.Metal,
-			"Timber"
-		)
+	-- Raised portcullis: an iron lattice in a frame, drawn up under the arch. 19 studs clear beneath its points.
+	local iron = Color3.fromRGB(52, 52, 58)
+	local function bar(name: string, size: Vector3, y: number, z: number)
+		local cf = at(x0 + 2, FLOOR + y, GATE_Z + z)
+		PartBuilder.Piece(s, name, size, cf, iron, Enum.Material.Metal, "Timber")
 	end
-end
-
-local function buildKeep(parent: Instance)
-	local s = PartBuilder.Structure(parent, "castle_keep", "Keep", ZONE, FLOOR, 90)
-	local model = s.Model
-	local width, depth, thickness = 40, 32, 3
-	local height = 42.6
-
-	local function keepWall(origin: CFrame, length: number, door: boolean)
-		local openings: Openings = {}
-		if door then
-			table.insert(openings, PartBuilder.Opening(0, 7, 0, 11))
-		end
-		for _, y in { 19, 33 } do
-			for _, x in { -length / 4, length / 4 } do
-				table.insert(openings, PartBuilder.Opening(x, 2.4, y, 4.5))
-			end
-		end
-		PartBuilder.Wall(
-			s,
-			origin,
-			length,
-			height,
-			thickness,
-			STONE_WARM,
-			Enum.Material.Cobblestone,
-			"CastleStone",
-			6.1,
-			openings
-		)
-		for _, opening in openings do
-			if opening.MinY > 0 then
-				PartBuilder.Window(s, origin, opening, thickness, STONE_DARK)
-			end
-		end
-		PartBuilder.Merlons(
-			s,
-			origin * CFrame.new(0, height, 0.7),
-			length,
-			1.6,
-			STONE_WARM,
-			Enum.Material.Cobblestone,
-			"CastleStone"
-		)
+	for offset = -4.5, 4.5, 1.5 do
+		bar("Portcullis", Vector3.new(0.4, 1.6, 0.4), 20.2, offset)
+		bar("PortcullisPoint", Vector3.new(0.25, 0.4, 0.25), 19.2, offset)
 	end
-
-	local inset = thickness / 2
-	local short = depth - thickness * 2
-	keepWall(at(KEEP_X - width / 2 + inset, FLOOR, KEEP_Z) * QUARTER:Inverse(), short, true)
-	keepWall(at(KEEP_X + width / 2 - inset, FLOOR, KEEP_Z) * QUARTER, short, false)
-	keepWall(at(KEEP_X, FLOOR, KEEP_Z - depth / 2 + inset) * TURNED, width, false)
-	keepWall(at(KEEP_X, FLOOR, KEEP_Z + depth / 2 - inset), width, false)
-
-	-- Corner turrets
-	for _, dx in { -1, 1 } do
-		for _, dz in { -1, 1 } do
-			local x, z = KEEP_X + dx * (width / 2 - 2), KEEP_Z + dz * (depth / 2 - 2)
-			local top = FLOOR + height
-			PartBuilder.Piece(
-				s,
-				"Turret",
-				Vector3.new(4.4, 7, 4.4),
-				at(x, top + 3.5, z),
-				STONE,
-				Enum.Material.Cobblestone,
-				"CastleStone"
-			)
-			for i, diameter in { 5.6, 3.8, 2 } do
-				PartBuilder.Drum(
-					s,
-					"TurretRoof",
-					diameter,
-					1.8,
-					at(x, top + 7 + (i - 0.5) * 1.8, z),
-					SLATE_BLUE,
-					Enum.Material.Slate,
-					"Roof"
-				)
-			end
-		end
+	for _, y in { 19.6, 20.6 } do
+		bar("PortcullisCrossBar", Vector3.new(0.55, 0.4, 10), y, 0)
 	end
-
-	-- Piers framing the door
 	for _, side in { -1, 1 } do
-		PartBuilder.Piece(
-			s,
-			"DoorPier",
-			Vector3.new(2, 8, 2.4),
-			at(KEEP_X - width / 2 - 1, FLOOR + 4, KEEP_Z + side * 5),
-			STONE_DARK,
-			Enum.Material.Cobblestone,
-			"CastleStone"
-		)
-		banner(s, at(KEEP_X - width / 2 - 0.1, FLOOR + 16, KEEP_Z + side * 8) * QUARTER)
+		bar("PortcullisFrame", Vector3.new(0.8, 1.8, 0.45), 20.1, side * 5.2)
 	end
-
-	-- Floors, stairs and roof deck are walkable, so they are never destructible.
-	-- Coordinates below are relative to the keep centre; the interior is x -17..17, z -13..13.
-	local ground = FLOOR + 0.6
-	local rise = 14
-	local boards = Color3.fromRGB(118, 82, 50)
-	local function slab(top: number, x0: number, x1: number, z0: number, z1: number)
-		PartBuilder.Solid(
-			model,
-			"KeepFloor",
-			Vector3.new(x1 - x0, 1, z1 - z0),
-			at(KEEP_X + (x0 + x1) / 2, top - 0.5, KEEP_Z + (z0 + z1) / 2),
-			boards,
-			Enum.Material.WoodPlanks
-		)
-	end
-	slab(ground, -17, 17, -13, 13)
-
-	-- Three flights, alternating between the north and south walls, each with a stairwell above it
-	for flight = 1, 3 do
-		local north = flight ~= 2
-		local direction = if north then 1 else -1
-		local base = ground + (flight - 1) * rise
-		local z = if north then -10.5 else 10.5
-		for step = 1, rise do
-			PartBuilder.Solid(
-				model,
-				"Stair",
-				Vector3.new(1.5, step, 5),
-				at(KEEP_X + direction * (-12 + (step - 0.5) * 1.5), base + step / 2, KEEP_Z + z),
-				STONE_DARK,
-				Enum.Material.Slate
-			)
-		end
-		local top = base + rise
-		if north then
-			slab(top, -17, 17, -8, 13)
-			slab(top, -17, -13, -13, -8)
-			slab(top, 9, 17, -13, -8)
-		else
-			slab(top, -17, 17, -13, 8)
-			slab(top, -17, -9, 8, 13)
-			slab(top, 13, 17, 8, 13)
-		end
-	end
-
-	-- Furnishings rest on solid floors, so they only break when hit
-	local function loose(name: string, size: Vector3, x: number, y: number, z: number, color: Color3)
-		local cf = at(KEEP_X + x, y + size.Y / 2, KEEP_Z + z)
-		PartBuilder.Loose(s, name, size, cf, color, Enum.Material.WoodPlanks, "Timber")
-	end
-	for _, z in { 7, 10 } do
-		loose("Barrel", Vector3.new(2.2, 3, 2.2), 15, ground, z, OAK)
-	end
-	loose("Table", Vector3.new(10, 2.5, 4), 4, ground, 2, OAK)
-	loose("Bed", Vector3.new(7, 1.6, 4), 12, ground + rise, 3, CRIMSON)
-	loose("Chest", Vector3.new(3, 2, 2), -13, ground + rise, 3, OAK)
-	loose("MapTable", Vector3.new(8, 2.5, 6), 0, ground + rise * 2, -1, OAK)
-	loose("Chest", Vector3.new(3, 2, 2), 13, ground + rise * 2, -3, GOLD)
-
-	local deck = ground + rise * 3
-	PartBuilder.Solid(
-		model,
-		"FlagPole",
-		Vector3.new(0.6, 16, 0.6),
-		at(KEEP_X + 6, deck + 8, KEEP_Z),
-		OAK,
-		Enum.Material.Wood
-	)
-	PartBuilder.Loose(
-		s,
-		"Flag",
-		Vector3.new(8, 4.5, 0.3),
-		at(KEEP_X + 10.3, deck + 13.5, KEEP_Z),
-		CRIMSON,
-		Enum.Material.Fabric,
-		"Timber"
-	)
-end
-
--- Four walls with windows in a chapel or hall. The centre is at floor level.
-local function hallWalls(
-	s: PartBuilder.Structure,
-	centre: CFrame,
-	width: number,
-	depth: number,
-	height: number,
-	color: Color3,
-	material: Enum.Material,
-	north: Openings,
-	south: Openings,
-	west: Openings,
-	east: Openings
-)
-	local function wall(origin: CFrame, length: number, openings: Openings)
-		PartBuilder.Wall(s, origin, length, height, 1.5, color, material, "Stone", 5, openings)
-		for _, opening in openings do
-			if opening.MinY > 0 then
-				PartBuilder.Window(s, origin, opening, 1.5, OAK)
-			end
-		end
-	end
-	wall(centre * CFrame.new(0, 0, -depth / 2 + 0.75) * TURNED, width, north)
-	wall(centre * CFrame.new(0, 0, depth / 2 - 0.75), width, south)
-	wall(centre * CFrame.new(-width / 2 + 0.75, 0, 0) * QUARTER, depth - 3, west)
-	wall(centre * CFrame.new(width / 2 - 0.75, 0, 0) * QUARTER, depth - 3, east)
 end
 
 local function buildGreatHall(parent: Instance)
@@ -496,10 +302,16 @@ local function buildGreatHall(parent: Instance)
 	loose("ThroneSeat", Vector3.new(2.6, 1.6, 2.6), throneX, FLOOR + 1.9, z, GOLD)
 	loose("ThroneBack", Vector3.new(0.6, 4.5, 2.6), throneX + 1.6, FLOOR + 3.35, z, GOLD)
 	for _, side in { -1, 1 } do
-		loose("LongTable", Vector3.new(16, 0.6, 2.6), x - 3, FLOOR + 2.6, z + side * 4.6, OAK)
-		loose("TableLeg", Vector3.new(1, 2, 2), x - 10, FLOOR + 1.3, z + side * 4.6, OAK)
-		loose("TableLeg", Vector3.new(1, 2, 2), x + 4, FLOOR + 1.3, z + side * 4.6, OAK)
-		loose("Bench", Vector3.new(16, 1.4, 1), x - 3, FLOOR + 1, z + side * 2.8, OAK)
+		-- The north table is short and stands to the west, leaving the way in from the door open
+		local centre, length = x - 3, 16
+		if side < 0 then
+			centre, length = x - 10, 12
+		end
+		loose("LongTable", Vector3.new(length, 0.6, 2.6), centre, FLOOR + 2.6, z + side * 4.6, OAK)
+		for _, dx in { 1 - length / 2, length / 2 - 1 } do
+			loose("TableLeg", Vector3.new(1, 2, 2), centre + dx, FLOOR + 1.3, z + side * 4.6, OAK)
+		end
+		loose("Bench", Vector3.new(length, 1.4, 1), centre, FLOOR + 1, z + side * 2.8, OAK)
 	end
 	for _, offset in { -10, 0, 10 } do
 		banner(s, at(x + offset, FLOOR + 8, z + depth / 2 - 1.6))
@@ -662,6 +474,45 @@ local function buildCourtyard(parent: Instance)
 		local lamp = structure(parent, "castle_lantern_" .. i, "Lantern")
 		PartBuilder.LanternPost(lamp, at(spot.X, FLOOR, spot.Y), 7)
 	end
+
+	-- The yard where the old keep stood: a cart, a woodpile and stores
+	local cart = structure(parent, "castle_cart", "Cart")
+	for _, dz in { -1.9, 1.9 } do
+		PartBuilder.Piece(
+			cart,
+			"Wheel",
+			Vector3.new(0.5, 3, 3),
+			at(522, FLOOR + 1.5, -99 + dz) * QUARTER,
+			OAK,
+			Enum.Material.Wood,
+			"Timber",
+			Enum.PartType.Cylinder
+		)
+	end
+	PartBuilder.Piece(
+		cart,
+		"CartBed",
+		Vector3.new(6, 0.6, 3.3),
+		at(522, FLOOR + 2, -99),
+		OAK,
+		Enum.Material.Wood,
+		"Timber"
+	)
+	PartBuilder.Crate(cart, at(521, FLOOR + 2.3, -99), 2)
+	local yard = structure(parent, "castle_yard_stores", "Yard Stores")
+	for _, logZ in { -74, -72.4, -70.8 } do
+		PartBuilder.Piece(
+			yard,
+			"Log",
+			Vector3.new(6, 1.5, 1.5),
+			at(524, FLOOR + 0.75, logZ),
+			OAK,
+			Enum.Material.Wood,
+			"Timber"
+		)
+	end
+	PartBuilder.Barrel(yard, at(532, FLOOR, -73))
+	PartBuilder.Crate(yard, at(532, FLOOR, -97), 3)
 end
 
 function Castle.Build(parent: Instance)
@@ -670,14 +521,14 @@ function Castle.Build(parent: Instance)
 		"BaileyPaving",
 		Vector3.new(EAST - 440, 1.2, SOUTH - NORTH),
 		at((440 + EAST) / 2, FLOOR - 0.6, (NORTH + SOUTH) / 2),
-		PAVING,
+		CastleKit.PAVING,
 		Enum.Material.Cobblestone
 	)
 	-- Flagstone floors and paths, just proud of the paving: { x0, x1, z0, z1, top above FLOOR }
 	local slabs = {
 		{ 445, 455, GATE_Z - GATE_HALF, GATE_Z + GATE_HALF, 0.1 }, -- gate passage
-		{ 455, 500, -88, -82, 0.1 }, -- gate to keep
-		{ 500, 503, -88.5, -81.5, 0.35 }, -- keep threshold
+		{ 455, 691, -88, -82, 0.1 }, -- the way from the gate through every court to the keep
+		{ 691, 694, -90, -80, 0.35 }, -- keep threshold
 		{ 475, 481, -82, -64.5, 0.1 }, -- great hall
 		{ 465, 471, -107.5, -88, 0.1 }, -- chapel
 		{ 489, 495, -109, -88, 0.1 }, -- stables
@@ -702,10 +553,13 @@ function Castle.Build(parent: Instance)
 	)
 	buildWallsAndTowers(parent)
 	buildGatehouse(parent)
-	buildKeep(parent)
 	buildGreatHall(parent)
 	buildChapel(parent)
 	buildCourtyard(parent)
+	GreatWalls.Build(parent)
+	GreatCourts.Build(parent)
+	GreatKeep.Build(parent)
+	CourtDressing.Build(parent)
 end
 
 return Castle

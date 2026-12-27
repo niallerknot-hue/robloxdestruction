@@ -25,6 +25,17 @@ local Constants = {
 		EventChanged = "EventChanged",
 		RequestRebirth = "RequestRebirth",
 		ClaimDaily = "ClaimDaily",
+		RentSiege = "RentSiege",
+		SummonSiege = "SummonSiege",
+		DismissSiege = "DismissSiege",
+		FireSiege = "FireSiege",
+		SiegeLaunched = "SiegeLaunched",
+		SiegeChanged = "SiegeChanged",
+		PlaceCart = "PlaceCart",
+		RemoveCart = "RemoveCart",
+		CartControl = "CartControl",
+		BalloonLift = "BalloonLift",
+		BalloonExploded = "BalloonExploded",
 	},
 	Settings = {
 		DebrisLifetime = 3.0,
@@ -98,12 +109,17 @@ local Constants = {
 		DurationSeconds = 90,
 		Multiplier = 2,
 	},
+	Siege = {
+		Gravity = 90, -- studs per second squared, used for every siege projectile
+		SummonCooldown = 5,
+		WarnSeconds = 30, -- tell the player this long before a rental ends
+	},
 	Autosave = {
 		IntervalSeconds = 120,
 	},
 	-- Named areas on the map. Bounds are world X/Z in studs. The first match wins.
 	Zones = {
-		{ Id = "Castle", Name = "Castle Greywall", MinX = 440, MaxX = 560, MinZ = -150, MaxZ = -30, Bonus = 2500 },
+		{ Id = "Castle", Name = "Castle Greywall", MinX = 440, MaxX = 775, MinZ = -185, MaxZ = 20, Bonus = 2500 },
 		{ Id = "Market", Name = "Kingsgate Market", MinX = 335, MaxX = 600, MinZ = -190, MaxZ = 70, Bonus = 1500 },
 		{ Id = "Village", Name = "Old English Village", MinX = -220, MaxX = 140, MinZ = -150, MaxZ = 190, Bonus = 100 },
 		{ Id = "Hills", Name = "Watchtower Hills", MinX = 140, MaxX = 335, MinZ = -330, MaxZ = -75, Bonus = 1000 },

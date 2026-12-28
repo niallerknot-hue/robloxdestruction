@@ -27,3 +27,5 @@ Statuses: `todo`, `in-progress`, `review`, `done`, `rejected`.
 | 021 | [Great castle with courtyards and walls](tasks/021-great-castle.md) | review | [Report 021](reports/021-great-castle.md) |
 | 022 | [Sound effects and timing](tasks/022-sound-effects.md) | review | [Report 022](reports/022-sound-effects.md) |
 | 023 | [Railway and hot air balloon](tasks/023-railway-and-balloon.md) | review | [report](reports/023-railway-and-balloon.md) |
+| 024 | [Dollars only, vehicle guns and upgrades](tasks/024-vehicle-guns-and-dollars-only.md) | review | [Report 024](reports/024-vehicle-guns-and-dollars-only.md) |
+| 025 | [Balloon weapons](tasks/025-balloon-weapons.md) | review | [Report 025](reports/025-balloon-weapons.md) |

@@ -1,6 +1,6 @@
 --!strict
--- The one panel at the bottom of the screen for the railway and the balloon, and the station arrival banner.
--- RailController and BalloonController decide what it shows; only one of its modes shows at a time.
+-- The one panel at the bottom of the screen for the cart, boat and balloon, and the station arrival banner. Their
+-- controllers decide what it shows; only one of its modes shows at a time.
 local Players = game:GetService("Players")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
@@ -11,10 +11,11 @@ local Toasts = require(script.Parent.Toasts)
 
 local WIDTH = 420
 -- Not scaled up on big screens: the strip stays thin, with 44 high buttons
-local HEIGHTS = { Cart = 76, Balloon = 76, Place = 52, Parked = 52 }
+local HEIGHTS = { Cart = 76, Boat = 76, Balloon = 76, Place = 52, Parked = 52 }
+local HINT_HEIGHT = 16 -- the row the hint adds to the balloon's strip while it shows
 local HINT_SECONDS = 10 -- how long the balloon's controls stay written out
 
-export type Mode = "Cart" | "Balloon" | "Place" | "Parked"
+export type Mode = "Cart" | "Boat" | "Balloon" | "Place" | "Parked"
 
 export type Parts = {
 	Cart: {
@@ -24,13 +25,18 @@ export type Parts = {
 		Stop: TextButton,
 		Back: TextButton,
 		PickUp: TextButton,
+		Fire: TextButton,
 	},
+	Boat: { Speed: TextLabel, Fire: TextButton, Leave: TextButton },
 	Balloon: {
 		Height: TextLabel,
 		Health: Frame,
 		HealthText: TextLabel,
 		Up: TextButton,
 		Down: TextButton,
+		Drop: TextButton,
+		Reload: Frame,
+		Weapon: TextButton,
 		Controls: TextLabel,
 	},
 	Place: TextLabel,
@@ -62,7 +68,7 @@ end
 
 -- Driving or flying: the strip takes the bottom edge, where the weapon hotbar was
 local function driving(mode: Mode?): boolean
-	return mode == "Cart" or mode == "Balloon"
+	return mode == "Cart" or mode == "Boat" or mode == "Balloon"
 end
 
 local function layout()
@@ -117,6 +123,13 @@ local function button(parent: Instance, name: string, color: Color3, from: numbe
 	return made
 end
 
+-- Held to keep firing, so the gun's controller listens for the press itself
+local function fireButton(parent: Instance, from: number, share: number): TextButton
+	local made = button(parent, "Fire", Theme.Red, from, share, 28)
+	made.Selectable = false
+	return made
+end
+
 local function title(parent: Instance, text: string, share: number)
 	local made = label(parent, 0, share, 4, 20, 14)
 	made.Font = Theme.TitleFont
@@ -149,10 +162,17 @@ local function build(): Parts
 	limit.MinTextSize = 8
 	limit.Parent = nextStation
 	local speed = figure(cart, 0.78)
-	local back = button(cart, "Back", Theme.Blue, 0.01, 0.26, 28)
-	local stop = button(cart, "Stop", Theme.Red, 0.27, 0.26, 28)
-	local forward = button(cart, "Forward", Theme.Green, 0.53, 0.28, 28)
-	local pickUp = button(cart, "Pick up", Theme.OakDark, 0.81, 0.18, 28)
+	local back = button(cart, "Back", Theme.Blue, 0.01, 0.2, 28)
+	local stop = button(cart, "Stop", Theme.Grey, 0.21, 0.19, 28)
+	local forward = button(cart, "Forward", Theme.Green, 0.4, 0.23, 28)
+	local pickUp = button(cart, "Pick up", Theme.OakDark, 0.63, 0.16, 28)
+	local cartFire = fireButton(cart, 0.79, 0.2)
+
+	local boat = panel(screen, "Boat")
+	title(boat, "Rowboat", 0.4)
+	local boatSpeed = figure(boat, 0.6)
+	local leave = button(boat, "Leave", Theme.OakDark, 0.01, 0.49, 28)
+	local boatFire = fireButton(boat, 0.5, 0.49)
 
 	local balloon = panel(screen, "Balloon")
 	title(balloon, "Balloon", 0.2)
@@ -163,11 +183,24 @@ local function build(): Parts
 	healthText.Size = UDim2.fromScale(1, 1)
 	healthText.ZIndex = 2
 	local height = figure(balloon, 0.76)
-	local up = button(balloon, "Up", Theme.Green, 0.01, 0.28, 28)
-	local down = button(balloon, "Down", Theme.Blue, 0.29, 0.28, 28)
-	hint = label(balloon, 0.57, 0.43, 28, 44, 11)
-	hint.TextWrapped = true
-	hint.TextTruncate = Enum.TextTruncate.None
+	local up = button(balloon, "Up", Theme.Green, 0.01, 0.2, 28)
+	local down = button(balloon, "Down", Theme.Blue, 0.21, 0.2, 28)
+	-- Held to keep dropping, like the guns' Fire
+	local drop = button(balloon, "Drop", Theme.Red, 0.41, 0.27, 28)
+	drop.Selectable = false
+	-- Fills along the bottom of the button while the next one is readied
+	local reload = Theme.frame(drop, Theme.Gold)
+	reload.Position = UDim2.new(0, 0, 1, 1)
+	reload.Visible = false
+	local weapon = button(balloon, "Weapon", Theme.OakDark, 0.68, 0.31, 28)
+	weapon.Selectable = false
+	-- The controls have a thin row of their own under the buttons
+	hint = label(balloon, 0, 1, 74, 16, 11)
+	hint.TextScaled = true
+	local hintLimit = Instance.new("UITextSizeConstraint")
+	hintLimit.MaxTextSize = 11
+	hintLimit.MinTextSize = 7
+	hintLimit.Parent = hint
 
 	local place = panel(screen, "Place")
 	local placeText = label(place, 0, 1, 2, 48, 12)
@@ -194,13 +227,25 @@ local function build(): Parts
 	layout()
 
 	return {
-		Cart = { Speed = speed, Next = nextStation, Forward = forward, Stop = stop, Back = back, PickUp = pickUp },
+		Cart = {
+			Speed = speed,
+			Next = nextStation,
+			Forward = forward,
+			Stop = stop,
+			Back = back,
+			PickUp = pickUp,
+			Fire = cartFire,
+		},
+		Boat = { Speed = boatSpeed, Fire = boatFire, Leave = leave },
 		Balloon = {
 			Height = height,
 			Health = health,
 			HealthText = healthText,
 			Up = up,
 			Down = down,
+			Drop = drop,
+			Reload = reload,
+			Weapon = weapon,
 			Controls = hint,
 		},
 		Place = placeText,
@@ -230,9 +275,17 @@ local function showHint()
 	hintToken += 1
 	local token = hintToken
 	hint.TextTransparency = 0
+	hint.Visible = true
+	local balloon = panels.Balloon
+	balloon.Size = UDim2.new(balloon.Size.X, UDim.new(0, HEIGHTS.Balloon + HINT_HEIGHT))
 	task.delay(HINT_SECONDS, function()
 		if token == hintToken then
 			TweenService:Create(hint, TweenInfo.new(0.6), { TextTransparency = 1 }):Play()
+			task.wait(0.6)
+			if token == hintToken then
+				hint.Visible = false
+				balloon.Size = UDim2.new(balloon.Size.X, UDim.new(0, HEIGHTS.Balloon))
+			end
 		end
 	end)
 end

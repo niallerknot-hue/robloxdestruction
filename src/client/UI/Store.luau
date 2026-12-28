@@ -1,5 +1,5 @@
 --!strict
--- The armoury: weapons, skins, auras and cash packs, bought with dollars or Robux.
+-- The armoury: weapons, skins, auras, siege rentals and vehicle upgrades for dollars, and dollars for Robux.
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,6 +8,7 @@ local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local ShopData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ShopData"))
 local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
+local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 local SiegeState = require(script.Parent.Parent.SiegeState)
 local Panel = require(script.Parent.Panel)
@@ -20,6 +21,7 @@ local TABS = {
 	{ Id = "Skin", Label = "Skins" },
 	{ Id = "Aura", Label = "Auras" },
 	{ Id = "Siege", Label = "Siege" },
+	{ Id = "Vehicles", Label = "Vehicles" },
 	{ Id = "Cash", Label = "Buy Cash" },
 }
 
@@ -30,8 +32,6 @@ type Item = {
 	Name: string,
 	Description: string,
 	PriceDollars: number,
-	PriceRobux: number?,
-	GamePassId: number?,
 	Color: Color3?,
 }
 
@@ -69,8 +69,6 @@ local function itemsFor(category: string): { Item }
 					weapon.Description
 				),
 				PriceDollars = weapon.PriceDollars,
-				PriceRobux = weapon.PriceRobux,
-				GamePassId = weapon.GamePassId,
 			})
 		end
 	else
@@ -81,8 +79,6 @@ local function itemsFor(category: string): { Item }
 				Name = info.Name,
 				Description = info.Description,
 				PriceDollars = info.PriceDollars,
-				PriceRobux = info.PriceRobux,
-				GamePassId = info.GamePassId,
 				Color = info.Color,
 			})
 		end
@@ -153,7 +149,7 @@ local function itemButtons(category: string, item: Item): { Theme.ButtonSpec }
 		}
 	end
 
-	local buttons: { Theme.ButtonSpec } = {
+	return {
 		{
 			Text = "$" .. Theme.formatNumber(item.PriceDollars),
 			Color = if State.Dollars >= item.PriceDollars then Theme.Green else Theme.Grey,
@@ -162,17 +158,6 @@ local function itemButtons(category: string, item: Item): { Theme.ButtonSpec }
 			end,
 		},
 	}
-	local passId = item.GamePassId
-	if passId and item.PriceRobux and item.PriceRobux > 0 then
-		table.insert(buttons, {
-			Text = "R$ " .. tostring(item.PriceRobux),
-			Color = Color3.fromRGB(32, 110, 80),
-			OnClick = function()
-				MarketplaceService:PromptGamePassPurchase(Players.LocalPlayer, passId)
-			end,
-		})
-	end
-	return buttons
 end
 
 local function sortedEngines(): { Types.SiegeEngineInfo }
@@ -220,15 +205,6 @@ local function siegeRows(engine: Types.SiegeEngineInfo): { { Theme.ButtonSpec } 
 	end
 
 	local extras: { Theme.ButtonSpec } = {}
-	if engine.DevProductId > 0 then
-		table.insert(extras, {
-			Text = string.format("%d min\nR$ %d", engine.RobuxMinutes, engine.PriceRobux),
-			Color = ROBUX_GREEN,
-			OnClick = function()
-				MarketplaceService:PromptProductPurchase(Players.LocalPlayer, engine.DevProductId)
-			end,
-		})
-	end
 	if remaining > 0 then
 		table.insert(extras, {
 			Text = if SiegeState.ActiveId() == engine.Id then "Bring here" else "Summon",
@@ -263,6 +239,59 @@ local function populateSiege()
 	siegeShown = siegeSignature()
 end
 
+local function populateVehicles()
+	local data = State.Data
+	local levels = data and data.VehicleUpgrades
+	local order = 0
+	for _, vehicleId in VehicleData.Order do
+		local vehicle = VehicleData.Vehicles[vehicleId]
+		for _, upgrade in vehicle.Upgrades do
+			local level = VehicleData.GetLevel(levels, vehicleId, upgrade.Id)
+			local now = tostring(upgrade.Values[level + 1])
+			local description = string.format("Level %d of %d. ", level, VehicleData.MaxLevel)
+			local title = vehicle.Name .. ": " .. upgrade.Name
+			-- Levels that are things of their own are named, and the card is headed by the one for sale
+			local names = upgrade.Names
+			if names then
+				title = vehicle.Name .. ": " .. names[math.min(level + 2, #names)]
+				now = Theme.formatNumber(upgrade.Values[level + 1])
+			end
+			local button: Theme.ButtonSpec
+			if level >= VehicleData.MaxLevel then
+				if names then
+					description ..= names[level + 1] .. ", "
+				end
+				description ..= string.format("%s %s.", now, upgrade.Unit)
+				button = { Text = "Max level", Color = Theme.Grey, Disabled = true }
+			else
+				local nextValue = tostring(upgrade.Values[level + 2])
+				if names then
+					description ..= string.format("%s to %s: ", names[level + 1], names[level + 2])
+					nextValue = Theme.formatNumber(upgrade.Values[level + 2])
+				end
+				description ..= string.format("%s to %s %s.", now, nextValue, upgrade.Unit)
+				local price = VehicleData.GetPrice(vehicleId, level + 1)
+				button = {
+					Text = "$" .. Theme.formatNumber(price),
+					Color = if State.Dollars >= price then Theme.Green else Theme.Grey,
+					OnClick = function()
+						buy("VehicleUpgrade", VehicleData.ItemId(vehicleId, upgrade.Id, level + 1))
+					end,
+				}
+			end
+			local card = Theme.card(list, {
+				Key = vehicleId .. upgrade.Id,
+				Title = title,
+				Description = description,
+				Compact = panel.IsCompact(),
+				Buttons = { button },
+			})
+			order += 1
+			card.LayoutOrder = order
+		end
+	end
+end
+
 local function populate()
 	local scroll = list.CanvasPosition
 	local restoreSelection = Panel.clear(list)
@@ -273,6 +302,8 @@ local function populate()
 	table.clear(siegeLabels)
 	if activeTab == "Siege" then
 		populateSiege()
+	elseif activeTab == "Vehicles" then
+		populateVehicles()
 	elseif activeTab == "Cash" then
 		for index, pack in ShopData.CurrencyPacks do
 			local card = Theme.card(list, {
@@ -379,18 +410,6 @@ function Store.Init()
 			tickSiege()
 		end
 	end)
-
-	MarketplaceService.PromptGamePassPurchaseFinished:Connect(
-		function(purchaser: Player, passId: number, wasPurchased: boolean)
-			if purchaser ~= Players.LocalPlayer or not wasPurchased then
-				return
-			end
-			local remote = ReplicatedStorage:FindFirstChild(Constants.Remotes.CheckGamePass)
-			if remote and remote:IsA("RemoteEvent") then
-				remote:FireServer(passId)
-			end
-		end
-	)
 end
 
 return Store

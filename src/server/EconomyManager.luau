@@ -8,6 +8,7 @@ local RunService = game:GetService("RunService")
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
+local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
 
 local EconomyManager = {}
 
@@ -16,8 +17,8 @@ local DATA_STORE_NAME = "DestructionVillagePlayerData_v1"
 -- How long BindToClose waits for saves. Roblox allows 30 seconds.
 local SHUTDOWN_TIMEOUT = 27
 local MAX_SAVED_QUESTS = 10
--- Ceiling for loaded siege time. Far above MaxStoredSeconds, which only limits dollar rentals, because a paid
--- grant may pass that cap and must survive a rejoin.
+-- Ceiling for loaded siege time. Far above MaxStoredSeconds, which only limits dollar rentals, because time once
+-- bought with Robux may pass that cap and must survive a rejoin.
 local MAX_LOADED_SIEGE_SECONDS = SiegeData.MaxStoredSeconds * 100
 -- Session lock: a saved record carries _Lock = { JobId, Time } while a server has it loaded.
 -- A lock this old has missed about three autosaves, so its server is taken to be gone.
@@ -118,7 +119,7 @@ local profileReleasedEvent = Instance.new("BindableEvent")
 EconomyManager.ProfileReleased = profileReleasedEvent.Event
 
 local siegeTimeChangedEvent = Instance.new("BindableEvent")
--- Fired as (player) after siege time is rented or granted
+-- Fired as (player) after siege time is rented
 EconomyManager.SiegeTimeChanged = siegeTimeChangedEvent.Event
 
 local function getDefaultData(): Types.PlayerData
@@ -149,6 +150,7 @@ local function getDefaultData(): Types.PlayerData
 		},
 		ZonesFound = {},
 		SiegeTime = {},
+		VehicleUpgrades = {},
 	}
 end
 
@@ -225,6 +227,29 @@ local function readSiegeTime(value: any): { [string]: number }
 	return times
 end
 
+-- Unknown ids and anything that isn't a whole number are dropped
+local function readVehicleUpgrades(value: any): VehicleData.Levels
+	local levels: VehicleData.Levels = {}
+	if type(value) ~= "table" then
+		return levels
+	end
+	for vehicleId, vehicle in VehicleData.Vehicles do
+		local stored = value[vehicleId]
+		if type(stored) ~= "table" then
+			continue
+		end
+		for _, upgrade in vehicle.Upgrades do
+			local level = stored[upgrade.Id]
+			-- NaN and infinities fail the remainder test
+			if type(level) == "number" and level % 1 == 0 and level > 0 then
+				levels[vehicleId] = levels[vehicleId] or {}
+				levels[vehicleId][upgrade.Id] = math.min(level, VehicleData.MaxLevel)
+			end
+		end
+	end
+	return levels
+end
+
 -- Builds profile data from a stored table. Saves from before a field existed get its default.
 local function readPlayerData(stored: any): Types.PlayerData
 	local data = getDefaultData()
@@ -248,6 +273,7 @@ local function readPlayerData(stored: any): Types.PlayerData
 	end
 	readFlags(stored.ZonesFound, data.ZonesFound)
 	data.SiegeTime = readSiegeTime(stored.SiegeTime)
+	data.VehicleUpgrades = readVehicleUpgrades(stored.VehicleUpgrades)
 
 	-- Ensure starter items are owned
 	data.OwnedWeapons["sledgehammer"] = true
@@ -913,6 +939,37 @@ function EconomyManager.BuySiegeTime(
 	return "ok"
 end
 
+-- Takes the dollars and raises the level in one step, one level at a time
+function EconomyManager.BuyVehicleUpgrade(
+	player: Player,
+	vehicleId: string,
+	upgradeId: string,
+	level: number,
+	price: number
+): "ok" | "unavailable" | "owned" | "order" | "dollars"
+	local profile = getProfile(player)
+	if not profile or closing or profile.lockLost then
+		return "unavailable"
+	end
+	local data = profile.data
+	local current = VehicleData.GetLevel(data.VehicleUpgrades, vehicleId, upgradeId)
+	if level <= current then
+		return "owned"
+	end
+	if level ~= current + 1 then
+		return "order"
+	end
+	if not (price >= 0 and data.Dollars >= price) then
+		return "dollars"
+	end
+	data.Dollars -= price
+	local levels = data.VehicleUpgrades[vehicleId] or {}
+	levels[upgradeId] = level
+	data.VehicleUpgrades[vehicleId] = levels
+	EconomyManager.Commit(player)
+	return "ok"
+end
+
 function EconomyManager.HasProcessedReceipt(player: Player, purchaseId: string): boolean
 	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.ProcessedReceipts then
@@ -982,7 +1039,6 @@ function EconomyManager.SaveRobuxPurchase(
 		profile.data.ProcessedReceipts = liveReceipts
 		profile.version += 1
 		syncToClient(player)
-		siegeTimeChangedEvent:Fire(player)
 		return true
 	end)
 

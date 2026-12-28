@@ -1,8 +1,13 @@
 --!strict
 -- Rowboats steered with a VehicleSeat. Every part is anchored and the server moves the boat, so it can't be flung.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
+local EconomyManager = require(script.Parent.Parent.EconomyManager)
 local TerrainGenerator = require(script.Parent.Parent.TerrainGenerator)
+local Transport = require(script.Parent.Parent.Transport)
+local VehicleGunModel = require(script.Parent.Parent.VehicleGunModel)
 
 local BoatService = {}
 
@@ -21,8 +26,9 @@ type Boat = {
 }
 
 local WATER_Y = -2
-local MAX_SPEED = 18
-local ACCELERATION = 10
+local BASE_SPEED = VehicleData.GetValue(nil, "Boat", "Speed")
+local ACCELERATION = 10 -- at base speed
+local MAX_MOVE_STEP = 1 -- studs moved between checks, so a fast boat can't jump a pier
 local TURN_RATE = 1.3 -- radians per second
 local RESET_SECONDS = 60
 local RESET_DISTANCE = 3
@@ -77,11 +83,14 @@ local function createBoat(parent: Instance, origin: CFrame, yaw: number, color: 
 	seat.Torque = 0
 	seat.TurnSpeed = 0
 	seat.HeadsUpDisplay = false
+	seat:SetAttribute(VehicleData.Gun.BoatHelmAttribute, true)
 	seat.Parent = model
 
 	model.PrimaryPart = floor
 	-- Pivot the boat about its centre on the water line
 	floor.PivotOffset = floor.CFrame:ToObjectSpace(origin)
+	VehicleGunModel.Build(model, floor, origin * CFrame.new(0, 2.4, -4.8), 1.65, wood, true)
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	model.Parent = parent
 
 	return {
@@ -141,11 +150,16 @@ local function moor(boat: Boat)
 	place(boat)
 end
 
+-- Seat inputs come from the client
+local function readInput(value: number): number
+	return if value == value then math.clamp(value, -1, 1) else 0
+end
+
 local function step(boat: Boat, dt: number)
 	local seat = boat.Seat
 	local occupied = seat.Occupant ~= nil
-	local throttle = if occupied then math.clamp(seat.ThrottleFloat, -1, 1) else 0
-	local steer = if occupied then math.clamp(seat.SteerFloat, -1, 1) else 0
+	local throttle = if occupied then readInput(seat.ThrottleFloat) else 0
+	local steer = if occupied then readInput(seat.SteerFloat) else 0
 
 	if occupied then
 		boat.IdleSeconds = 0
@@ -157,21 +171,43 @@ local function step(boat: Boat, dt: number)
 		end
 	end
 
-	local target = throttle * MAX_SPEED * (if throttle < 0 then 0.5 else 1)
-	boat.Speed += math.clamp(target - boat.Speed, -ACCELERATION * dt, ACCELERATION * dt)
+	local driver = Transport.PlayerOf(seat.Occupant)
+	local data = driver and EconomyManager.GetPlayerData(driver)
+	local top = VehicleData.GetValue(data and data.VehicleUpgrades, "Boat", "Speed")
+	local acceleration = ACCELERATION * top / BASE_SPEED
+	local target = throttle * top * (if throttle < 0 then 0.5 else 1)
+	boat.Speed += math.clamp(target - boat.Speed, -acceleration * dt, acceleration * dt)
 	if math.abs(boat.Speed) < 0.05 and steer == 0 then
 		return
 	end
 
-	local yaw = boat.Yaw - steer * TURN_RATE * dt
-	local position = boat.Position + Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)) * boat.Speed * dt
-	if isBlocked(boat, position, yaw) then
-		boat.Speed = 0
-		return
+	local steps = math.max(1, math.ceil(math.abs(boat.Speed) * dt / MAX_MOVE_STEP))
+	local stepTime = dt / steps
+	local moved = false
+	for _ = 1, steps do
+		local yaw = boat.Yaw - steer * TURN_RATE * stepTime
+		local position = boat.Position + Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)) * boat.Speed * stepTime
+		if isBlocked(boat, position, yaw) then
+			boat.Speed = 0
+			break
+		end
+		boat.Position = position
+		boat.Yaw = yaw
+		moved = true
 	end
-	boat.Position = position
-	boat.Yaw = yaw
-	place(boat)
+	if moved then
+		place(boat)
+	end
+end
+
+-- The boat whose helm the player is at
+function BoatService.GetDriven(player: Player): Model?
+	for _, boat in boats do
+		if Transport.PlayerOf(boat.Seat.Occupant) == player then
+			return boat.Model
+		end
+	end
+	return nil
 end
 
 -- moorings are positions on the water with the bow's yaw in radians

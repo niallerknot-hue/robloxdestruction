@@ -152,7 +152,15 @@ function VFXController.Tracer(from: Vector3, to: Vector3, color: Color3)
 	end)
 end
 
-local function explosion(position: Vector3, color: Color3, radius: number, sound: string, userId: number?)
+local function explosion(
+	position: Vector3,
+	color: Color3,
+	radius: number,
+	sound: string,
+	userId: number?,
+	volume: number?,
+	pitch: number?
+)
 	local wave = effectPart(Vector3.one * 2, CFrame.new(position), color, 0.3)
 	wave.Shape = Enum.PartType.Ball
 	local light = Instance.new("PointLight")
@@ -173,6 +181,8 @@ local function explosion(position: Vector3, color: Color3, radius: number, sound
 		Source = tostring(userId),
 		Own = userId == Players.LocalPlayer.UserId,
 		Strike = true,
+		Volume = volume,
+		Pitch = pitch,
 	})
 
 	local camera = workspace.CurrentCamera
@@ -183,6 +193,8 @@ local function explosion(position: Vector3, color: Color3, radius: number, sound
 		end
 	end
 end
+
+VFXController.Explosion = explosion
 
 -- Where another player's tracer starts: the weapon they are holding. Our own is drawn when we fire.
 local function shooterPosition(weaponId: string, attackerUserId: number?): Vector3?

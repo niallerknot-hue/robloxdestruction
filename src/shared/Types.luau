@@ -19,8 +19,7 @@ export type WeaponInfo = {
 	Radius: number,
 	Cooldown: number,
 	PriceDollars: number,
-	PriceRobux: number?,
-	GamePassId: number?,
+	GamePassId: number?, -- no longer sold in the game; owners of the pass keep the item
 	Description: string,
 	ModelColor: Color3?,
 	HeadMaterial: Enum.Material?,
@@ -31,8 +30,7 @@ export type AuraInfo = {
 	Id: string,
 	Name: string,
 	PriceDollars: number,
-	PriceRobux: number?,
-	GamePassId: number?,
+	GamePassId: number?, -- no longer sold in the game; owners of the pass keep the item
 	Color: Color3,
 	SecondaryColor: Color3?,
 	ParticleType: string,
@@ -43,8 +41,7 @@ export type SkinInfo = {
 	Id: string,
 	Name: string,
 	PriceDollars: number,
-	PriceRobux: number?,
-	GamePassId: number?,
+	GamePassId: number?, -- no longer sold in the game; owners of the pass keep the item
 	Color: Color3,
 	Material: Enum.Material,
 	Description: string,
@@ -130,6 +127,7 @@ export type PlayerData = {
 	},
 	ZonesFound: { [string]: boolean },
 	SiegeTime: { [string]: number }, -- seconds left per siege engine id
+	VehicleUpgrades: { [string]: { [string]: number } }, -- level by vehicle id, then upgrade id; missing is 0
 }
 
 export type SiegeSegment = {
@@ -152,9 +150,6 @@ export type SiegeEngineInfo = {
 	DriveSpeed: number,
 	TurnRate: number,
 	PricePerMinute: number,
-	RobuxMinutes: number,
-	PriceRobux: number,
-	DevProductId: number, -- 0 until the product exists; the Robux button stays hidden
 }
 
 -- Sent to the player whenever their siege state changes
@@ -173,6 +168,25 @@ export type SiegeShot = {
 	Velocity: Vector3,
 	FlightTime: number,
 	Impact: Vector3,
+}
+
+-- Sent to every client for one shot from a cart or boat gun. The ball flies straight.
+export type GunShot = {
+	Shooter: number, -- UserId
+	Model: Model?, -- the cart or boat
+	Origin: Vector3,
+	Impact: Vector3,
+	FlightTime: number,
+	Hit: boolean, -- false when it reached its range in open air
+}
+
+export type BalloonDrop = {
+	Pilot: number, -- UserId
+	Weapon: number, -- index in BalloonData.Weapons
+	Origin: Vector3,
+	Velocity: Vector3,
+	Impact: Vector3,
+	FlightTime: number,
 }
 
 return {}

@@ -35,6 +35,12 @@ local SCRAP_SIZE = 4 -- wreckage is shrunk to no longer than this
 -- The envelope for steering, as spheres: height above the ground and radius
 local BULK = { { 24, 11.5 }, { 46, 22.6 }, { 66, 15 } }
 
+-- What the pilot drops falls close enough to hit the balloon, so those hits are ignored
+local OWN_WEAPONS: { [string]: boolean } = {}
+for _, weapon in BalloonData.Weapons do
+	OWN_WEAPONS[weapon.Id] = true
+end
+
 type Flight = {
 	Balloon: BalloonModel.Balloon,
 	Glide: Transport.Glide,
@@ -404,7 +410,7 @@ end
 -- Told about every hit by DestructionEngine, weapons and siege engines alike
 local function onStrike(player: Player, source: DestructionEngine.DamageSource, hitPosition: Vector3)
 	local current = flight
-	if not current then
+	if not current or OWN_WEAPONS[source.Id] then
 		return
 	end
 	local radius = math.max(0.1, source.Radius)
@@ -499,6 +505,16 @@ local function padTop(pad: BasePart): CFrame
 		+ math.abs(cf.UpVector.Y) * size.Y
 		+ math.abs(cf.LookVector.Y) * size.Z
 	return CFrame.new(pad.Position + Vector3.new(0, half, 0))
+end
+
+-- For a player at the helm: the balloon, the ground point under its basket and how fast it is moving
+function BalloonService.GetPiloted(player: Player): (Model?, Vector3, Vector3)
+	local current = flight
+	if not current or Transport.PlayerOf(current.Balloon.Helm.Occupant) ~= player then
+		return nil, Vector3.zero, Vector3.zero
+	end
+	local forward = baseCFrame(Vector3.zero, current.Yaw).LookVector
+	return current.Balloon.Model, current.Position, forward * current.Speed + Vector3.new(0, current.Rise, 0)
 end
 
 function BalloonService.Init()

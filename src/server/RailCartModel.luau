@@ -5,6 +5,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RailData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("RailData"))
+local VehicleGunModel = require(script.Parent.VehicleGunModel)
 
 local RailCartModel = {}
 
@@ -127,6 +128,8 @@ function RailCartModel.Build(track: CFrame): Cart
 	floor.Parent = model
 	model.PrimaryPart = floor
 	body(model, floor, at, 1)
+	-- On the front rim, to the right of the lamp
+	VehicleGunModel.Build(model, floor, at * CFrame.new(1.8, 3.45, -RailData.CartLength / 2), 0.9, IRON, false)
 
 	local driver = seat(model, floor, "VehicleSeat", at * CFrame.new(0, 0.5, -2.8)) :: VehicleSeat
 	driver.Name = "DriverSeat"

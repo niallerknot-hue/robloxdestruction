@@ -1,7 +1,7 @@
 --!strict
--- Which railway or balloon vehicle the player is driving, if any. Weapons stay still and only its HUD shows.
+-- Which cart, boat or balloon the player is driving, if any. Weapons stay still and only its HUD shows.
 -- Siege engines keep their own state in SiegeState; a player can only sit on one of them at a time.
-export type Kind = "Cart" | "Balloon"
+export type Kind = "Cart" | "Balloon" | "Boat"
 
 local VehicleState = {
 	Current = nil :: Kind?,

@@ -10,6 +10,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Constants = require(Shared:WaitForChild("Constants"))
 local RailData = require(Shared:WaitForChild("RailData"))
 local RailTrack = require(Shared:WaitForChild("RailTrack"))
+local VehicleData = require(Shared:WaitForChild("VehicleData"))
 local SiegeState = require(script.Parent.SiegeState)
 local SoundController = require(script.Parent.SoundController)
 local Theme = require(script.Parent.UI.Theme)
@@ -20,6 +21,8 @@ local VehicleState = require(script.Parent.VehicleState)
 local WeaponMemory = require(script.Parent.WeaponMemory)
 
 local CAMERA_DISTANCE = 28
+local CART_SPEEDS = (VehicleData.GetUpgrade("Cart", "Speed") :: VehicleData.Upgrade).Values
+local TOP_SPEED = CART_SPEEDS[#CART_SPEEDS] -- a fully upgraded cart
 local AIM_REACH = 500
 local CART_SPACING = 12 -- the server refuses a cart closer than this to another
 local HEARD_DISTANCE = 220 -- carts further from the camera than this make no rolling sound
@@ -229,7 +232,7 @@ end
 local function passedStations(cart: Cart, before: number, after: number)
 	local moved = RailTrack.Between(before, after)
 	-- A jump further than a cart can travel is a placement, not a journey
-	if moved == 0 or math.abs(moved) > RailData.MaxSpeed then
+	if moved == 0 or math.abs(moved) > TOP_SPEED then
 		return
 	end
 	for _, station in RailTrack.Stations do

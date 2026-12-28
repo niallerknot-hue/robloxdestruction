@@ -10,6 +10,7 @@ local Types = require(Shared:WaitForChild("Types"))
 local WeaponData = require(Shared:WaitForChild("WeaponData"))
 local RailData = require(Shared:WaitForChild("RailData"))
 local BalloonData = require(Shared:WaitForChild("BalloonData"))
+local VehicleData = require(Shared:WaitForChild("VehicleData"))
 local CollisionManager = require(script.Parent.CollisionManager)
 local EconomyManager = require(script.Parent.EconomyManager)
 
@@ -31,7 +32,8 @@ local ALIGNED_ZERO = 0.02
 local ALIGNED_ONE = 0.999
 local OCCUPIED_MARGIN = Vector3.new(1, 3, 1)
 -- Whoever is driving from one of these seats can't swing or shoot. Passengers can.
-local DRIVING_SEATS = { "SiegeSeat", RailData.SeatAttribute, BalloonData.HelmAttribute }
+local DRIVING_SEATS =
+	{ "SiegeSeat", RailData.SeatAttribute, BalloonData.HelmAttribute, VehicleData.Gun.BoatHelmAttribute }
 -- Smaller structures, like lamp posts, don't count towards "level buildings" contracts
 local MIN_LEVELLED_PARTS = 30
 
@@ -1061,7 +1063,7 @@ function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
 	if not rootPart or not humanoid or not (humanoid.Health > 0) then
 		return
 	end
-	-- A siege engine fires instead, and cart drivers and balloon pilots have their hands full
+	-- A siege engine or vehicle gun fires instead, and balloon pilots have their hands full
 	local seatPart = humanoid.SeatPart
 	if seatPart then
 		for _, attribute in DRIVING_SEATS do

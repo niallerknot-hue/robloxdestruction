@@ -1,5 +1,5 @@
 --!strict
--- Gives the player their weapon back after the railway or balloon has taken it from their hands. Nothing is
+-- Gives the player their weapon back after a cart, boat or balloon has taken it from their hands. Nothing is
 -- equipped if they are holding something, or had put the weapon away themselves beforehand.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")

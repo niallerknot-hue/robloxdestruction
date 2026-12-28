@@ -1,6 +1,20 @@
 --!strict
 -- Numbers shared by the hot air balloon's server and client
+export type Weapon = { Id: string, Name: string, Damage: number, Radius: number, Cooldown: number }
+
 return table.freeze({
+	-- What the pilot can drop. The first is free; the rest are the levels of the balloon's Weapon upgrade in
+	-- VehicleData, bought in order. A pilot may use any they own: the smaller ones reload faster.
+	Weapons = {
+		{ Id = "balloon_rocks", Name = "Rocks", Damage = 600, Radius = 6, Cooldown = 1 },
+		{ Id = "balloon_boulder", Name = "Boulder", Damage = 1800, Radius = 8, Cooldown = 1.4 },
+		{ Id = "balloon_keg", Name = "Powder Keg", Damage = 4500, Radius = 11, Cooldown = 1.9 },
+		{ Id = "balloon_fire", Name = "Fire Barrel", Damage = 9000, Radius = 14, Cooldown = 2.4 },
+		{ Id = "balloon_bomb", Name = "Iron Bomb", Damage = 16000, Radius = 18, Cooldown = 3 },
+		{ Id = "balloon_thunder", Name = "Thunder Bomb", Damage = 30000, Radius = 22, Cooldown = 3.8 },
+	} :: { Weapon },
+	DropOffset = -1.5, -- height of the release point, from the ground point under the basket
+	MinDropHeight = 8, -- clear air needed below the release point
 	ModelName = "HotAirBalloon", -- in workspace
 	PadTag = "BalloonPad", -- the balloon stands on the top of this part
 	HelmAttribute = "BalloonHelm",

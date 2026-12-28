@@ -6,28 +6,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 local ShopData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ShopData"))
-local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
+local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
 local EconomyManager = require(script.Parent.EconomyManager)
 local WeaponModels = require(script.Parent.WeaponModels)
 
 local ShopServer = {}
 
--- Waits between ownership checks after a game pass purchase, about 60 s in total.
--- UserOwnsGamePassAsync can keep returning a cached false for a while.
-local PASS_CHECK_DELAYS = { 0, 2, 3, 5, 8, 12, 15, 15 }
--- Passes being confirmed; true if the player was told about it
-local pendingPasses: { [Player]: { [number]: boolean } } = {}
-
 -- Requests per second and burst size for each client remote
 local RATE_LIMITS = {
 	Buy = { Rate = 3, Burst = 5 },
 	Equip = { Rate = 5, Burst = 8 },
-	CheckPass = { Rate = 0.5, Burst = 5 },
 }
 
 local buckets: { [Player]: { [string]: { Tokens: number, Last: number } } } = {}
 
-local function allow(player: Player, action: "Buy" | "Equip" | "CheckPass"): boolean
+local function allow(player: Player, action: "Buy" | "Equip"): boolean
 	-- A request can arrive after the player has left; don't recreate their entry
 	if not player:IsDescendantOf(Players) then
 		return false
@@ -56,7 +49,6 @@ end
 function ShopServer.Init()
 	Players.PlayerRemoving:Connect(function(player: Player)
 		buckets[player] = nil
-		pendingPasses[player] = nil
 	end)
 
 	-- Handle In-Game Currency purchases via RemoteFunction
@@ -135,32 +127,35 @@ function ShopServer.Init()
 		end
 	end
 
-	-- MarketplaceService PromptGamePassPurchaseFinished for game pass purchases
-	MarketplaceService.PromptGamePassPurchaseFinished:Connect(
-		function(player: Player, passId: number, wasPurchased: boolean)
-			-- This event alone proves nothing, so ownership is always checked
-			if wasPurchased then
-				ShopServer.ConfirmGamePass(player, passId, true)
-			end
-		end
-	)
+	print("[ShopServer] Shop and Monetization server initialized.")
+end
 
-	-- Handle CheckGamePass RemoteEvent from client
-	local checkPassRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.CheckGamePass) :: RemoteEvent?
-	if checkPassRemote then
-		checkPassRemote.OnServerEvent:Connect(function(player: Player, passId: unknown)
-			if not allow(player, "CheckPass") then
-				return
-			end
-			-- Rejects NaN, infinities and fractions
-			if type(passId) ~= "number" or passId % 1 ~= 0 or passId <= 0 then
-				return
-			end
-			ShopServer.ConfirmGamePass(player, passId, false)
-		end)
+local function buyVehicleUpgrade(player: Player, itemId: string): { Success: boolean, Message: string }
+	local vehicleId, upgradeId, digits = string.match(itemId, "^(%a+)%.(%a+)%.(%d)$")
+	local level = tonumber(digits)
+	local upgrade = if vehicleId and upgradeId then VehicleData.GetUpgrade(vehicleId, upgradeId) else nil
+	if not vehicleId or not upgradeId or not upgrade or not level or level < 1 or level > VehicleData.MaxLevel then
+		return { Success = false, Message = "That upgrade does not exist." }
 	end
 
-	print("[ShopServer] Shop and Monetization server initialized.")
+	local price = VehicleData.GetPrice(vehicleId, level)
+	local status = EconomyManager.BuyVehicleUpgrade(player, vehicleId, upgradeId, level, price)
+	if status == "owned" then
+		return { Success = false, Message = "You already have that upgrade." }
+	elseif status == "order" then
+		return { Success = false, Message = "Buy the level before it first." }
+	elseif status == "dollars" then
+		return { Success = false, Message = string.format("Insufficient Dollars ($%d needed).", price) }
+	elseif status ~= "ok" then
+		return { Success = false, Message = "Player data not loaded." }
+	end
+	local name = VehicleData.Vehicles[vehicleId].Name
+	-- Values[1] is level 0, so a level's name is one further along
+	local unlocked = upgrade.Names and upgrade.Names[level + 1]
+	if unlocked then
+		return { Success = true, Message = string.format("%s unlocked for the %s!", unlocked, name) }
+	end
+	return { Success = true, Message = string.format("%s %s upgraded to level %d!", name, upgrade.Name, level) }
 end
 
 function ShopServer.ProcessPurchase(
@@ -225,6 +220,8 @@ function ShopServer.ProcessPurchase(
 		EconomyManager.EquipAura(player, itemId)
 		ShopServer.ApplyAura(player, itemId)
 		return { Success = true, Message = "Successfully purchased " .. aura.Name .. " aura!" }
+	elseif category == "VehicleUpgrade" then
+		return buyVehicleUpgrade(player, itemId)
 	end
 
 	return { Success = false, Message = "Invalid item category." }
@@ -261,180 +258,9 @@ function ShopServer.GrantRobuxPurchase(player: Player, productId: number, purcha
 		end
 	end
 
-	-- Siege rentals. A paid grant adds to the stored time and ignores the dollar rental cap.
-	for engineId, engine in SiegeData.Engines do
-		if engine.DevProductId > 0 and engine.DevProductId == productId then
-			local saved = EconomyManager.SaveRobuxPurchase(player, purchaseId, function(copy)
-				copy.SiegeTime[engineId] = (copy.SiegeTime[engineId] or 0) + engine.RobuxMinutes * 60
-				return true
-			end)
-			if saved then
-				local remote = ReplicatedStorage:FindFirstChild(Constants.Remotes.NotifyMessage) :: RemoteEvent?
-				if remote and player:IsDescendantOf(Players) then
-					local message = string.format("%d minutes of %s added!", engine.RobuxMinutes, engine.Name)
-					remote:FireClient(player, message, "success")
-				end
-			end
-			return saved
-		end
-	end
-
 	-- B3: For a ProductId that doesn't match any product, log a warn with the ProductId and return NotProcessedYet (false)
 	warn(string.format("[ShopServer] Unknown ProductId %d for UserId %d", productId, player.UserId))
 	return false
-end
-
-local function findItemByGamePassId(passId: number): { Category: string, Id: string, Info: any }?
-	for weaponId, weapon in WeaponData do
-		if weapon.GamePassId == passId then
-			return { Category = "Weapon", Id = weaponId, Info = weapon }
-		end
-	end
-	for skinId, skin in ShopData.Skins do
-		if skin.GamePassId == passId then
-			return { Category = "Skin", Id = skinId, Info = skin }
-		end
-	end
-	for auraId, aura in ShopData.Auras do
-		if aura.GamePassId == passId then
-			return { Category = "Aura", Id = auraId, Info = aura }
-		end
-	end
-	return nil
-end
-
-function ShopServer.GrantGamePass(player: Player, passId: number): boolean
-	local item = findItemByGamePassId(passId)
-	if not item then
-		warn(string.format("[ShopServer] Unknown GamePassId %d for UserId %d", passId, player.UserId))
-		return false
-	end
-
-	local playerData = EconomyManager.GetPlayerData(player)
-	if not playerData then
-		return false
-	end
-
-	local isOwned = false
-	if item.Category == "Weapon" then
-		isOwned = playerData.OwnedWeapons[item.Id] == true
-	elseif item.Category == "Skin" then
-		isOwned = playerData.OwnedSkins[item.Id] == true
-	elseif item.Category == "Aura" then
-		isOwned = playerData.OwnedAuras[item.Id] == true
-	end
-
-	if isOwned then
-		return true
-	end
-
-	local success, ownsPass = pcall(function()
-		return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
-	end)
-
-	if not success then
-		warn(
-			string.format(
-				"[ShopServer] UserOwnsGamePassAsync failed for UserId %d, GamePassId %d: %s",
-				player.UserId,
-				passId,
-				tostring(ownsPass)
-			)
-		)
-		return false
-	end
-
-	if not ownsPass then
-		return false
-	end
-
-	-- Check ownership again after the web call returns, because two calls can overlap
-	if not player:IsDescendantOf(Players) then
-		return false
-	end
-	playerData = EconomyManager.GetPlayerData(player)
-	if not playerData then
-		return false
-	end
-
-	local alreadyOwned = false
-	if item.Category == "Weapon" then
-		alreadyOwned = playerData.OwnedWeapons[item.Id] == true
-	elseif item.Category == "Skin" then
-		alreadyOwned = playerData.OwnedSkins[item.Id] == true
-	elseif item.Category == "Aura" then
-		alreadyOwned = playerData.OwnedAuras[item.Id] == true
-	end
-
-	if alreadyOwned then
-		return true
-	end
-
-	if item.Category == "Weapon" then
-		EconomyManager.UnlockWeapon(player, item.Id)
-		EconomyManager.EquipWeapon(player, item.Id)
-		ShopServer.GivePlayerWeaponTool(player, item.Id)
-	elseif item.Category == "Skin" then
-		EconomyManager.UnlockSkin(player, item.Id)
-		EconomyManager.EquipSkin(player, item.Id)
-		local currentWeapon = if playerData then playerData.EquippedWeapon else "sledgehammer"
-		ShopServer.GivePlayerWeaponTool(player, currentWeapon)
-	elseif item.Category == "Aura" then
-		EconomyManager.UnlockAura(player, item.Id)
-		EconomyManager.EquipAura(player, item.Id)
-		ShopServer.ApplyAura(player, item.Id)
-	end
-
-	return true
-end
-
-local function notify(player: Player, message: string, kind: "info" | "success" | "error")
-	local remote = ReplicatedStorage:FindFirstChild(Constants.Remotes.NotifyMessage) :: RemoteEvent?
-	if remote then
-		remote:FireClient(player, message, kind)
-	end
-end
-
--- Checks ownership until it is confirmed or time runs out. One loop per player and pass.
-function ShopServer.ConfirmGamePass(player: Player, passId: number, announce: boolean)
-	if not player:IsDescendantOf(Players) or not findItemByGamePassId(passId) then
-		return
-	end
-	local pending = pendingPasses[player]
-	if not pending then
-		pending = {}
-		pendingPasses[player] = pending
-	end
-	local running = pending[passId] ~= nil
-	if announce and not pending[passId] then
-		notify(player, "Confirming your purchase...", "info")
-	end
-	pending[passId] = pending[passId] or announce
-	if running then
-		return
-	end
-
-	task.spawn(function()
-		local granted = false
-		for _, delaySeconds in PASS_CHECK_DELAYS do
-			task.wait(delaySeconds)
-			if not player:IsDescendantOf(Players) then
-				return
-			end
-			if ShopServer.GrantGamePass(player, passId) then
-				granted = true
-				break
-			end
-		end
-		if pending[passId] then
-			if granted then
-				notify(player, "Purchase confirmed!", "success")
-			else
-				notify(player, "Your purchase isn't confirmed yet. Rejoin in a few minutes to receive it.", "info")
-			end
-		end
-		pending[passId] = nil
-	end)
 end
 
 function ShopServer.SyncGamePasses(player: Player)

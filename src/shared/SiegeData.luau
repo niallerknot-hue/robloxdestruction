@@ -3,7 +3,7 @@
 local Types = require(script.Parent.Types)
 
 local SiegeData = {
-	-- Rental lengths sold for dollars. PriceFactor multiplies the engine's PricePerMinute * Minutes.
+	-- Rental lengths, sold only for dollars. Prices line up with the cash packs in ShopData. PriceFactor multiplies the engine's PricePerMinute * Minutes.
 	Segments = {
 		{ Id = "short", Label = "2 min", Minutes = 2, PriceFactor = 1 },
 		{ Id = "medium", Label = "5 min", Minutes = 5, PriceFactor = 0.9 },
@@ -25,10 +25,7 @@ local SiegeData = {
 			LaunchSpeed = 0,
 			DriveSpeed = 16,
 			TurnRate = 1.1,
-			PricePerMinute = 1000,
-			RobuxMinutes = 15,
-			PriceRobux = 49,
-			DevProductId = 0,
+			PricePerMinute = 2500,
 		},
 		ballista = {
 			Id = "ballista",
@@ -42,10 +39,7 @@ local SiegeData = {
 			LaunchSpeed = 200,
 			DriveSpeed = 13,
 			TurnRate = 1,
-			PricePerMinute = 6000,
-			RobuxMinutes = 15,
-			PriceRobux = 79,
-			DevProductId = 0,
+			PricePerMinute = 12500,
 		},
 		catapult = {
 			Id = "catapult",
@@ -59,10 +53,7 @@ local SiegeData = {
 			LaunchSpeed = 125,
 			DriveSpeed = 11,
 			TurnRate = 0.9,
-			PricePerMinute = 14000,
-			RobuxMinutes = 15,
-			PriceRobux = 99,
-			DevProductId = 0,
+			PricePerMinute = 30000,
 		},
 		trebuchet = {
 			Id = "trebuchet",
@@ -76,10 +67,7 @@ local SiegeData = {
 			LaunchSpeed = 150,
 			DriveSpeed = 8,
 			TurnRate = 0.7,
-			PricePerMinute = 18000,
-			RobuxMinutes = 15,
-			PriceRobux = 149,
-			DevProductId = 0,
+			PricePerMinute = 50000,
 		},
 	} :: { [string]: Types.SiegeEngineInfo },
 }

@@ -10,6 +10,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Constants = require(Shared:WaitForChild("Constants"))
 local RailData = require(Shared:WaitForChild("RailData"))
 local RailTrack = require(Shared:WaitForChild("RailTrack"))
+local VehicleData = require(Shared:WaitForChild("VehicleData"))
+local EconomyManager = require(script.Parent.EconomyManager)
 local RailCartModel = require(script.Parent.RailCartModel)
 local Transport = require(script.Parent.Transport)
 
@@ -215,13 +217,17 @@ local function driveSpeed(cart: Cart, dt: number): number
 	if throttle == nil then
 		return approach(speed, 0, COAST * dt)
 	end
-	local target = throttle * (if throttle > 0 then RailData.MaxSpeed else RailData.ReverseSpeed)
+	local data = EconomyManager.GetPlayerData(cart.Owner)
+	local top = VehicleData.GetValue(data and data.VehicleUpgrades, "Cart", "Speed")
+	-- A faster cart also reverses, pulls away and brakes faster, in proportion
+	local scale = top / RailData.MaxSpeed
+	local target = throttle * (if throttle > 0 then top else RailData.ReverseSpeed * scale)
 	-- Slowing down or reversing brakes; speeding up accelerates
 	local braking = math.abs(target) < math.abs(speed) or target * speed < 0
 	if target * speed < 0 then
 		target = 0
 	end
-	return approach(speed, target, (if braking then RailData.Braking else RailData.Acceleration) * dt)
+	return approach(speed, target, (if braking then RailData.Braking else RailData.Acceleration) * scale * dt)
 end
 
 local function move(cart: Cart, dt: number)
@@ -324,6 +330,12 @@ local function addCounter(counter: Instance)
 			notify(player, "Rail cart collected! Hold it and pick a spot on the track.", "success")
 		end
 	end)
+end
+
+-- The cart whose driver's seat its owner is in
+function RailService.GetDriven(player: Player): Model?
+	local cart = carts[player]
+	return if cart and Transport.PlayerOf(cart.Driver.Occupant) == player then cart.Model else nil
 end
 
 function RailService.Init()

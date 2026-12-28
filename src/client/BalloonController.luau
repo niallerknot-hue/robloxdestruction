@@ -10,19 +10,21 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local BalloonData = require(Shared:WaitForChild("BalloonData"))
 local Constants = require(Shared:WaitForChild("Constants"))
 local BalloonEffects = require(script.Parent.BalloonEffects)
+local BalloonWeaponController = require(script.Parent.BalloonWeaponController)
+local BalloonWeaponEffects = require(script.Parent.BalloonWeaponEffects)
 local SoundController = require(script.Parent.SoundController)
 local Theme = require(script.Parent.UI.Theme)
 local VehicleCamera = require(script.Parent.VehicleCamera)
 local VehicleHUD = require(script.Parent.UI.VehicleHUD)
 local VehicleState = require(script.Parent.VehicleState)
 
-local CAMERA_DISTANCE = 80
+local CAMERA_DISTANCE = 100
 local REPEAT_SECONDS = 0.5 -- a held lift button is sent again this often
 
 local CONTROLS = {
-	Keyboard = "WASD fly, E up, Q down, Space off",
-	Gamepad = "Stick fly, Y up, X down, A off",
-	Touch = "Stick to fly, hold Up/Down, Jump off",
+	Keyboard = "WASD fly, E/Q up and down, click or F drop, R weapon, Space off",
+	Gamepad = "Stick fly, Y/X up and down, R2 drop, L1 weapon, A off",
+	Touch = "Stick to fly, hold Up/Down/Drop, Jump off",
 }
 
 local BalloonController = {}
@@ -77,6 +79,7 @@ local function startPiloting(seat: BasePart)
 	end
 	VehicleHUD.Show("Balloon")
 	setHeld("none", nil)
+	BalloonWeaponController.Enter()
 	for name, action in LIFT_ACTIONS do
 		ContextActionService:BindActionAtPriority(name, function(_, state: Enum.UserInputState)
 			local down = state == Enum.UserInputState.Begin
@@ -96,6 +99,7 @@ local function stopPiloting()
 		send(0)
 	end
 	piloting = false
+	BalloonWeaponController.Leave()
 	VehicleState.Leave("Balloon")
 	VehicleCamera.Leave()
 	VehicleHUD.Hide("Balloon")
@@ -294,6 +298,8 @@ function BalloonController.Init()
 	holdButton(hud.Up, "buttonUp", 1)
 	holdButton(hud.Down, "buttonDown", -1)
 	UserInputService.InputEnded:Connect(release)
+	BalloonWeaponEffects.Init()
+	BalloonWeaponController.Init()
 
 	task.spawn(function()
 		local remote = ReplicatedStorage:WaitForChild(Constants.Remotes.BalloonExploded) :: RemoteEvent

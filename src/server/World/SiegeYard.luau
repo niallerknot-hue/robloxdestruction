@@ -2,6 +2,7 @@
 -- The Siege Yard beside the castle road: a palisade with a wide gate, a smith's workshop, ammunition, banners and
 -- practice targets. The middle of the yard is left clear for siege engines.
 local PartBuilder = require(script.Parent.PartBuilder)
+local RailKit = require(script.Parent.RailKit)
 local TerrainGenerator = require(script.Parent.Parent.TerrainGenerator)
 
 local SiegeYard = {}
@@ -135,19 +136,7 @@ local function buildSign(parent: Instance)
 		Enum.Material.WoodPlanks,
 		"Timber"
 	)
-	local gui = Instance.new("SurfaceGui")
-	gui.Face = Enum.NormalId.Front
-	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	gui.PixelsPerStud = 40
-	gui.Parent = board
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.Antique
-	label.Text = "SIEGE YARD"
-	label.TextColor3 = Color3.fromRGB(40, 24, 14)
-	label.TextScaled = true
-	label.Parent = gui
+	RailKit.Letter(board, "SIEGE YARD", Enum.NormalId.Front, Color3.fromRGB(40, 24, 14))
 end
 
 local function buildWorkshop(parent: Instance)

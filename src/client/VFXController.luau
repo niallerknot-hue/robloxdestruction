@@ -12,13 +12,17 @@ local SoundController = require(script.Parent.SoundController)
 local Strikes = require(script.Parent.Strikes)
 
 local POOL_SIZE = 24
+local BLAST_POOL_SIZE = 6
 local MAX_FLOATING_TEXTS = 8
 local SHAKE_RANGE = 120
 
 local VFXController = {}
 
 type Puff = { Attachment: Attachment, Dust: ParticleEmitter, Chips: ParticleEmitter }
+type Blast = { Attachment: Attachment, Fire: ParticleEmitter, Smoke: ParticleEmitter }
 local puffs: { Puff } = {}
+local blasts: { Blast } = {}
+local nextBlast = 1
 local nextPuff = 1
 local floatingTexts = 0
 local shakeStrength = 0
@@ -107,6 +111,67 @@ end
 
 VFXController.Puff = burst
 
+local function createBlast(): Blast
+	local attachment = Instance.new("Attachment")
+	attachment.Parent = workspace.Terrain
+
+	local fire = Instance.new("ParticleEmitter")
+	fire.Texture = "rbxasset://textures/particles/fire_main.dds"
+	fire.Enabled = false
+	fire.Lifetime = NumberRange.new(0.35, 0.7)
+	fire.Drag = 4
+	fire.SpreadAngle = Vector2.new(180, 180)
+	fire.Rotation = NumberRange.new(0, 360)
+	fire.RotSpeed = NumberRange.new(-90, 90)
+	fire.LightEmission = 0.9
+	fire.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.1),
+		NumberSequenceKeypoint.new(0.5, 0.35),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	fire.ZOffset = 1
+	fire.Parent = attachment
+
+	local smoke = Instance.new("ParticleEmitter")
+	smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	smoke.Enabled = false
+	smoke.Color = ColorSequence.new(Color3.fromRGB(70, 64, 60), Color3.fromRGB(125, 120, 115))
+	smoke.Lifetime = NumberRange.new(1, 1.8)
+	smoke.Drag = 3
+	smoke.Acceleration = Vector3.new(0, 7, 0)
+	smoke.SpreadAngle = Vector2.new(180, 180)
+	smoke.Rotation = NumberRange.new(0, 360)
+	smoke.RotSpeed = NumberRange.new(-30, 30)
+	smoke.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.15, 0.45),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	smoke.Parent = attachment
+
+	return { Attachment = attachment, Fire = fire, Smoke = smoke }
+end
+
+-- A ball of flame in the weapon's colour, then smoke. Both grow with the blast radius.
+local function fireball(position: Vector3, color: Color3, radius: number)
+	local blast = blasts[nextBlast]
+	if not blast then
+		blast = createBlast()
+		blasts[nextBlast] = blast
+	end
+	nextBlast = nextBlast % BLAST_POOL_SIZE + 1
+	blast.Attachment.Position = position
+
+	local fire, smoke = blast.Fire, blast.Smoke
+	fire.Color = ColorSequence.new(color:Lerp(Color3.new(1, 1, 1), 0.45), color)
+	fire.Size = NumberSequence.new(radius * 0.35, radius * 0.75)
+	fire.Speed = NumberRange.new(radius * 0.8, radius * 2.4)
+	fire:Emit(14)
+	smoke.Size = NumberSequence.new(radius * 0.4, radius * 0.9)
+	smoke.Speed = NumberRange.new(radius * 0.6, radius * 1.6)
+	smoke:Emit(8)
+end
+
 -- Shakes through Humanoid.CameraOffset, which always returns to zero, so the camera cannot drift
 function VFXController.Shake(strength: number, duration: number)
 	if strength <= shakeStrength then
@@ -161,7 +226,7 @@ local function explosion(
 	volume: number?,
 	pitch: number?
 )
-	local wave = effectPart(Vector3.one * 2, CFrame.new(position), color, 0.3)
+	local wave = effectPart(Vector3.one * 2, CFrame.new(position), color, 0.55)
 	wave.Shape = Enum.PartType.Ball
 	local light = Instance.new("PointLight")
 	light.Color = color
@@ -175,6 +240,7 @@ local function explosion(
 		wave:Destroy()
 	end)
 
+	fireball(position, color, radius)
 	burst(position, color, Enum.Material.Metal, 16)
 	burst(position, Color3.fromRGB(80, 70, 65), Enum.Material.Slate, 16)
 	SoundController.Play(sound, position, {

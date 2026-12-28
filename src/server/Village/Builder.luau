@@ -124,7 +124,7 @@ function Builder.Part(
 	color: Color3,
 	material: Enum.Material,
 	options: PartOptions?
-)
+): Part
 	local resolved: PartOptions = options or {}
 	local part = Instance.new("Part")
 	if resolved.shape then
@@ -132,6 +132,7 @@ function Builder.Part(
 	end
 	shape(part, size, site.origin * offset, color, material, name)
 	register(site, part, resolved)
+	return part
 end
 
 -- An upright wooden barrel

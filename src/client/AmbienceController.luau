@@ -8,6 +8,7 @@ local SoundController = require(script.Parent.SoundController)
 local CYCLE_SECONDS = 840
 local UPDATE_SECONDS = 0.25
 local MAX_LANTERNS = 48
+local LAMPS_LIT = 0.4 -- how dark it gets before the lamps come on, from 0 to 1
 local WATER_HEARING = 56
 local WATER_FULL = 16
 local WATER_BOTTOM_Y = -8 -- the river and lake surfaces are at y = -2
@@ -25,6 +26,10 @@ local AmbienceController = {}
 
 type Lantern = { Part: BasePart, Light: PointLight }
 local lanterns: { Lantern } = {}
+
+-- Glass lamps, which glow only while they are lit. Braziers and the hill beacon are fires and burn all day.
+local LAMP_NAMES = { Lantern = true, StationLamp = true }
+local lamps: { BasePart } = {}
 
 local function effect<T>(className: string, name: string, parent: Instance): T
 	local existing = parent:FindFirstChild(name)
@@ -60,6 +65,12 @@ local function nightAmount(clock: number): number
 		return (7 - clock) / 2
 	end
 	return 1
+end
+
+local function addLamp(instance: Instance)
+	if LAMP_NAMES[instance.Name] and instance:IsA("BasePart") then
+		table.insert(lamps, instance)
+	end
 end
 
 local function addLantern(instance: Instance)
@@ -143,9 +154,13 @@ function AmbienceController.Init()
 	clouds.Cover = 0.55
 	clouds.Density = 0.6
 
-	workspace.DescendantAdded:Connect(addLantern)
+	workspace.DescendantAdded:Connect(function(descendant)
+		addLamp(descendant)
+		addLantern(descendant)
+	end)
 	task.spawn(function()
 		for index, descendant in workspace:GetDescendants() do
+			addLamp(descendant)
 			addLantern(descendant)
 			if index % 2000 == 0 then
 				task.wait()
@@ -166,13 +181,23 @@ function AmbienceController.Init()
 			atmosphere.Decay = Color3.fromRGB(150, 130, 110):Lerp(Color3.fromRGB(30, 35, 60), night)
 			grade.TintColor = Color3.fromRGB(255, 248, 236):Lerp(Color3.fromRGB(205, 215, 255), night)
 
+			local lampMaterial = if night > LAMPS_LIT then Enum.Material.Neon else Enum.Material.Glass
+			for index = #lamps, 1, -1 do
+				local lamp = lamps[index]
+				if not lamp:IsDescendantOf(workspace) then
+					table.remove(lamps, index)
+				elseif lamp.Material ~= lampMaterial then
+					lamp.Material = lampMaterial
+				end
+			end
+
 			for index = #lanterns, 1, -1 do
 				local lantern = lanterns[index]
 				if not lantern.Part:IsDescendantOf(workspace) then
 					lantern.Light:Destroy()
 					table.remove(lanterns, index)
 				else
-					lantern.Light.Enabled = night > 0.4 and lantern.Part.Transparency < 1
+					lantern.Light.Enabled = night > LAMPS_LIT and lantern.Part.Transparency < 1
 				end
 			end
 

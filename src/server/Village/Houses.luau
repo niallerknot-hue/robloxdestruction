@@ -2,6 +2,7 @@
 -- Timber-framed cottages and the village shops. The ridge runs front to back, the front faces local +Z.
 local Builder = require(script.Parent.Builder)
 local Garden = require(script.Parent.Garden)
+local RailKit = require(script.Parent.Parent.World.RailKit)
 
 local Houses = {}
 
@@ -220,6 +221,14 @@ function Houses.Cottage(
 end
 
 export type ShopKind = "blacksmith" | "tavern" | "bakery" | "general"
+
+local SHOP_SIGNS: { [ShopKind]: string } = {
+	blacksmith = "BLACKSMITH",
+	tavern = "THE RED LION",
+	bakery = "BAKERY",
+	general = "GENERAL STORE",
+}
+
 export type ShopPalette = { wall: Builder.Style, roof: Color3, awning: Color3 }
 
 -- Fittings for a shop's trade. The floor is at y = 2, the back wall's inner face at z = -12.5.
@@ -348,7 +357,7 @@ function Houses.Shop(parent: Instance, origin: CFrame, id: string, name: string,
 		Builder.Gable(site, CFrame.identity, side * l / 2, w / 2, wallTop, rise, WALL_THICKNESS, style)
 		tieBeam(site, frontLength / 2, side * (l / 2 + WALL_THICKNESS / 2 + 0.15))
 	end
-	Builder.Part(
+	local sign = Builder.Part(
 		site,
 		"ShopSign",
 		Vector3.new(7, 2.4, 0.3),
@@ -357,6 +366,7 @@ function Houses.Shop(parent: Instance, origin: CFrame, id: string, name: string,
 		Enum.Material.WoodPlanks,
 		{ health = 50, reward = 12, structural = true }
 	)
+	RailKit.Letter(sign, SHOP_SIGNS[kind], Enum.NormalId.Back)
 	Builder.Roof(
 		site,
 		CFrame.identity,

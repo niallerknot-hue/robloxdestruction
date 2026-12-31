@@ -7,10 +7,6 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Constants = require(Shared:WaitForChild("Constants"))
 local Types = require(Shared:WaitForChild("Types"))
-local WeaponData = require(Shared:WaitForChild("WeaponData"))
-local RailData = require(Shared:WaitForChild("RailData"))
-local BalloonData = require(Shared:WaitForChild("BalloonData"))
-local VehicleData = require(Shared:WaitForChild("VehicleData"))
 local CollisionManager = require(script.Parent.CollisionManager)
 local EconomyManager = require(script.Parent.EconomyManager)
 
@@ -24,18 +20,19 @@ local HIDDEN_OFFSET = Vector3.new(0, -400, 0)
 local MAX_FALLING_PER_ATTACK = 250
 -- Server-wide limit on falling bricks. The oldest are hidden early.
 local MAX_FALLING_BRICKS = 400
--- How far past the aimed point a shot is traced, so a point on a surface still hits it
-local SHOT_OVERSHOOT = 1
+-- Hired workers hit all the time, so their hits are kept cheap and are only seen nearby
+local WORKER_FRAGMENTS_PER_BRICK = 1
+local WORKER_FRAGMENTS_PER_HIT = 4
+local WORKER_FX_RANGE = 120
+local PULL_STRENGTH = 1.6 -- how much harder a pulled brick flies than a struck one
 local GRID_CELL_SIZE = 8
 local FX_CLUSTER_RADIUS = 8
 local ALIGNED_ZERO = 0.02
 local ALIGNED_ONE = 0.999
 local OCCUPIED_MARGIN = Vector3.new(1, 3, 1)
--- Whoever is driving from one of these seats can't swing or shoot. Passengers can.
-local DRIVING_SEATS =
-	{ "SiegeSeat", RailData.SeatAttribute, BalloonData.HelmAttribute, VehicleData.Gun.BoatHelmAttribute }
 -- Smaller structures, like lamp posts, don't count towards "level buildings" contracts
 local MIN_LEVELLED_PARTS = 30
+local WORK_HEIGHT = 7 -- how high above a building's base a worker can reach
 
 local DestructionEngine = {}
 
@@ -94,10 +91,12 @@ type Attack = {
 	DestroyedByZone: { [string]: number },
 	FxEvents: { Types.DestructionFxEvent },
 	FragmentsLeft: number,
+	FragmentsPerBrick: number,
 	FallingLeft: number,
 	HasFallers: boolean,
 	Debris: { Scheduled },
 	SpawnedFragments: boolean,
+	Pull: Vector3?, -- debris is dragged this way
 }
 
 -- What deals the damage: a weapon or a siege engine
@@ -106,6 +105,9 @@ export type DamageSource = {
 	Damage: number,
 	Radius: number,
 	AlwaysFx: boolean, -- send PlayDestructionFX even if nothing broke
+	PayFactor: number?, -- multiplies what the player is paid
+	FromWorker: boolean?, -- a hired helper: pays the player without combo, contracts or a damage number
+	Pull: Vector3?, -- fling the debris this way instead of away from the hit
 }
 
 type Fragment = { Part: BasePart, ExpiresAt: number }
@@ -117,7 +119,6 @@ local damageTargets: { DamageTarget } = {}
 
 local registeredParts: { [BasePart]: PartRecord } = {}
 local registeredStructures: { [string]: StructureRecord } = {}
-local playerCooldowns: { [Player]: number } = {}
 
 -- FIFO ring of live fragments: entries fragmentHead..fragmentTail
 local fragments: { [number]: Fragment } = {}
@@ -153,17 +154,6 @@ local function getDebrisFolder(): Folder
 end
 
 function DestructionEngine.Init()
-	local attackRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.RequestAttack) :: RemoteEvent?
-	if attackRemote then
-		attackRemote.OnServerEvent:Connect(function(player: Player, impactCFrame: any)
-			DestructionEngine.ProcessAttack(player, impactCFrame)
-		end)
-	end
-
-	Players.PlayerRemoving:Connect(function(player: Player)
-		playerCooldowns[player] = nil
-	end)
-
 	print("[DestructionEngine] Destruction Engine initialized.")
 end
 
@@ -575,15 +565,20 @@ local function releaseAsDebris(part: BasePart)
 	part.Anchored = false
 end
 
-local function impulseAway(part: BasePart, hitPosition: Vector3)
+-- Away from the hit, or along `pull` when something is dragging it (the grapple chain)
+local function impulseAway(part: BasePart, hitPosition: Vector3, pull: Vector3?)
 	local offset = part.Position - hitPosition
 	local direction = Vector3.yAxis
-	if offset.Magnitude >= 0.01 then
+	if pull then
+		local scatter = Vector3.new(math.random() - 0.5, math.random() * 0.4, math.random() - 0.5) * 0.35
+		direction = (pull + Vector3.new(0, Destruction.UpwardImpulseFraction * 0.5, 0) + scatter).Unit
+	elseif offset.Magnitude >= 0.01 then
 		direction = (offset.Unit + Vector3.new(0, Destruction.UpwardImpulseFraction, 0)).Unit
 	end
 
 	local magnitude = math.random(Constants.Settings.MinImpulseForce, Constants.Settings.MaxImpulseForce)
 		* (part:GetMass() ^ 0.75)
+		* (if pull then PULL_STRENGTH else 1)
 
 	part:ApplyImpulse(direction * magnitude)
 	part:ApplyAngularImpulse(Vector3.new(math.random(-15, 15), math.random(-15, 15), math.random(-15, 15)))
@@ -598,7 +593,7 @@ local function dropOldestFragment()
 	end
 end
 
-local function spawnFragments(record: PartRecord, count: number, hitPosition: Vector3)
+local function spawnFragments(record: PartRecord, count: number, hitPosition: Vector3, pull: Vector3?)
 	local cols = math.ceil(math.sqrt(count))
 	local rows = math.ceil(count / cols)
 	local size = record.OriginalSize
@@ -624,7 +619,7 @@ local function spawnFragments(record: PartRecord, count: number, hitPosition: Ve
 		CollisionManager.SetPartCollisionGroup(fragment, Constants.CollisionGroups.Debris)
 		CollectionService:AddTag(fragment, Constants.Tags.Debris)
 		fragment.Parent = folder
-		impulseAway(fragment, hitPosition)
+		impulseAway(fragment, hitPosition, pull)
 
 		fragmentTail += 1
 		fragments[fragmentTail] = { Part = fragment, ExpiresAt = expiresAt }
@@ -720,18 +715,18 @@ local function breakHit(attack: Attack, record: PartRecord)
 
 	local part = record.Part
 	if record.IsBrick then
-		local count = math.min(Destruction.FragmentsPerBrick, attack.FragmentsLeft)
+		local count = math.min(attack.FragmentsPerBrick, attack.FragmentsLeft)
 		if count > 0 then
 			attack.FragmentsLeft -= count
 			attack.SpawnedFragments = true
-			spawnFragments(record, count, attack.HitPosition)
+			spawnFragments(record, count, attack.HitPosition, attack.Pull)
 		end
 		hidePart(record)
 	elseif attack.FragmentsLeft > 0 then
 		-- Other parts fly off whole, using one of the attack's fragment slots
 		attack.FragmentsLeft -= 1
 		releaseAsDebris(part)
-		impulseAway(part, attack.HitPosition)
+		impulseAway(part, attack.HitPosition, attack.Pull)
 		table.insert(attack.Debris, { Record = record, Generation = record.Generation })
 	else
 		hidePart(record)
@@ -745,6 +740,10 @@ local function collapse(attack: Attack, record: PartRecord)
 	if attack.FallingLeft > 0 and record.Part.Parent then
 		attack.FallingLeft -= 1
 		releaseAsDebris(record.Part)
+		-- What loses its support is dragged the same way, so a tower comes down towards the thrower
+		if attack.Pull then
+			impulseAway(record.Part, attack.HitPosition, attack.Pull)
+		end
 		attack.HasFallers = true
 		addFaller(record)
 	else
@@ -967,7 +966,9 @@ local function resolveAttack(
 	local summary: Types.AttackSummary? = nil
 
 	if attack.DestroyedCount > 0 then
-		local baseDollars = math.floor(attack.DirectDollars + attack.CollapseDollars)
+		local scale = (if source.FromWorker then Destruction.WorkerRewardScale else Destruction.RewardScale)
+			* (source.PayFactor or 1)
+		local baseDollars = math.max(1, math.floor((attack.DirectDollars + attack.CollapseDollars) * scale + 0.5))
 		local result: Types.AttackSummary = {
 			WeaponId = source.Id,
 			Position = hitPosition,
@@ -976,6 +977,7 @@ local function resolveAttack(
 			Dollars = baseDollars,
 			DestroyedByZone = attack.DestroyedByZone,
 			LevelledStructures = levelled,
+			FromWorker = source.FromWorker == true,
 		}
 
 		local modifier = rewardModifier
@@ -994,11 +996,21 @@ local function resolveAttack(
 
 	local fxRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.PlayDestructionFX) :: RemoteEvent?
 	if fxRemote and (#attack.FxEvents > 0 or source.AlwaysFx) then
-		fxRemote:FireAllClients(attack.FxEvents, hitPosition, source.Id, player.UserId)
+		if source.FromWorker then
+			for _, viewer in Players:GetPlayers() do
+				local character = viewer.Character
+				local root = character and character:FindFirstChild("HumanoidRootPart")
+				if root and root:IsA("BasePart") and (root.Position - hitPosition).Magnitude <= WORKER_FX_RANGE then
+					fxRemote:FireClient(viewer, attack.FxEvents, hitPosition, source.Id, player.UserId)
+				end
+			end
+		else
+			fxRemote:FireAllClients(attack.FxEvents, hitPosition, source.Id, player.UserId)
+		end
 	end
 
 	local damageRemote = ReplicatedStorage:FindFirstChild(Constants.Remotes.DamageDealt) :: RemoteEvent?
-	if damageRemote then
+	if damageRemote and not source.FromWorker then
 		if summary then
 			damageRemote:FireClient(player, hitPosition, summary.Dollars, true)
 		elseif damageDealt > 0 then
@@ -1011,126 +1023,59 @@ local function resolveAttack(
 	end
 end
 
--- The client's tool has to be in hand and match the weapon the server thinks is equipped
-local function isHoldingWeapon(character: Model, weaponId: string): boolean
-	for _, child in character:GetChildren() do
+function DestructionEngine.AddDamageTarget(target: DamageTarget)
+	table.insert(damageTargets, target)
+end
+
+-- Somewhere for a worker to hit: a point on the nearest standing brick of the village, low enough to reach from the
+-- ground. `avoid` skips structures by id, for ones that turned out to be out of reach.
+function DestructionEngine.FindWorkTarget(
+	position: Vector3,
+	maxDistance: number,
+	avoid: { [string]: boolean }?
+): (Vector3?, string?)
+	local bestPoint: Vector3? = nil
+	local bestId: string? = nil
+	local bestDistance = maxDistance
+	for id, struct in registeredStructures do
 		if
-			child:IsA("Tool")
-			and child:GetAttribute("IsDestructionWeapon") == true
-			and child:GetAttribute("WeaponId") == weaponId
+			struct.ZoneId ~= "Village"
+			or struct.IsRestoring
+			or #struct.Records < MIN_LEVELLED_PARTS
+			or (avoid and avoid[id])
 		then
+			continue
+		end
+		-- Cheap test against the whole structure first
+		local nearest = position:Max(struct.MinBound):Min(struct.MaxBound)
+		if Vector3.new(nearest.X - position.X, 0, nearest.Z - position.Z).Magnitude >= bestDistance then
+			continue
+		end
+		for _, record in struct.Records do
+			local at = record.OriginalCFrame.Position
+			if record.CurrentHealth > 0 and record.IsBrick and at.Y - struct.BaseHeight < WORK_HEIGHT then
+				local distance = Vector3.new(at.X - position.X, 0, at.Z - position.Z).Magnitude
+				if distance < bestDistance then
+					bestPoint, bestId, bestDistance = at, id, distance
+				end
+			end
+		end
+	end
+	return bestPoint, bestId
+end
+
+-- Is there anything destructible standing within this distance of a point?
+function DestructionEngine.HasTarget(position: Vector3, radius: number): boolean
+	if #roots == 0 then
+		return false
+	end
+	for _, part in workspace:GetPartBoundsInRadius(position, radius, overlapParams) do
+		local record = registeredParts[part]
+		if record and record.CurrentHealth > 0 then
 			return true
 		end
 	end
 	return false
-end
-
--- Where a shot from origin towards target really lands: the first solid thing in the way
-local function traceShot(origin: Vector3, target: Vector3): Vector3
-	local offset = target - origin
-	if offset.Magnitude < 0.01 then
-		return target
-	end
-
-	local excluded: { Instance } = { getDebrisFolder() }
-	for _, player in Players:GetPlayers() do
-		if player.Character then
-			table.insert(excluded, player.Character)
-		end
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = excluded
-	-- Skips broken (hidden) parts and anything else that can be walked through
-	params.RespectCanCollide = true
-
-	local result = workspace:Raycast(origin, offset + offset.Unit * SHOT_OVERSHOOT, params)
-	return if result then result.Position else target
-end
-
-function DestructionEngine.ProcessAttack(player: Player, impactCFrame: CFrame)
-	if typeof(impactCFrame) ~= "CFrame" then
-		return
-	end
-
-	local char = player.Character
-	if not char then
-		return
-	end
-
-	local rootPart = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local humanoid = char:FindFirstChildOfClass("Humanoid")
-	if not rootPart or not humanoid or not (humanoid.Health > 0) then
-		return
-	end
-	-- A siege engine or vehicle gun fires instead, and balloon pilots have their hands full
-	local seatPart = humanoid.SeatPart
-	if seatPart then
-		for _, attribute in DRIVING_SEATS do
-			if seatPart:GetAttribute(attribute) == true then
-				return
-			end
-		end
-	end
-
-	local playerData = EconomyManager.GetPlayerData(player)
-	local weaponId = if playerData then playerData.EquippedWeapon else "sledgehammer"
-	local weapon = WeaponData[weaponId] or WeaponData["sledgehammer"]
-
-	if not isHoldingWeapon(char, weapon.Id) then
-		return
-	end
-
-	-- Rate limit
-	local now = os.clock()
-	local lastAttack = playerCooldowns[player] or 0
-	if (now - lastAttack) < (weapon.Cooldown * 0.85) then
-		return
-	end
-
-	local hitPosition = impactCFrame.Position
-	local distance = (hitPosition - rootPart.Position).Magnitude
-
-	if weapon.AimMode == "Melee" then
-		-- Written so that NaN positions are rejected too
-		if not (distance <= Constants.Combat.MeleeReach + Constants.Combat.MeleeServerSlack) then
-			return
-		end
-
-		local toStrike = hitPosition - rootPart.Position
-		local flatToStrike = Vector3.new(toStrike.X, 0, toStrike.Z)
-		local look = rootPart.CFrame.LookVector
-		local flatLook = Vector3.new(look.X, 0, look.Z)
-
-		if flatLook.Magnitude == 0 or flatToStrike.Magnitude == 0 then
-			return
-		end
-
-		-- Reject strikes behind the character or outside the facing cone
-		if not (flatLook.Unit:Dot(flatToStrike.Unit) >= math.cos(math.rad(Constants.Combat.MeleeFacingDegrees))) then
-			return
-		end
-	elseif not (distance <= Constants.Combat.LauncherReach + Constants.Combat.LauncherServerSlack) then
-		return
-	end
-
-	-- Stamp the cooldown only after the type, reach and facing checks pass
-	playerCooldowns[player] = now
-
-	if weapon.AimMode == "Mouse" then
-		hitPosition = traceShot(rootPart.Position, hitPosition)
-	end
-
-	DestructionEngine.Strike(player, {
-		Id = weapon.Id,
-		Damage = weapon.Damage,
-		Radius = weapon.Radius,
-		AlwaysFx = weapon.AimMode == "Mouse",
-	}, hitPosition)
-end
-
-function DestructionEngine.AddDamageTarget(target: DamageTarget)
-	table.insert(damageTargets, target)
 end
 
 -- The point on a part, taken as a box, that is closest to a position
@@ -1157,11 +1102,13 @@ function DestructionEngine.Strike(player: Player, source: DamageSource, hitPosit
 		CollapseDollars = 0,
 		DestroyedByZone = {},
 		FxEvents = {},
-		FragmentsLeft = Destruction.MaxFragmentsPerAttack,
+		FragmentsLeft = if source.FromWorker then WORKER_FRAGMENTS_PER_HIT else Destruction.MaxFragmentsPerAttack,
+		FragmentsPerBrick = if source.FromWorker then WORKER_FRAGMENTS_PER_BRICK else Destruction.FragmentsPerBrick,
 		FallingLeft = MAX_FALLING_PER_ATTACK,
 		HasFallers = false,
 		Debris = {},
 		SpawnedFragments = false,
+		Pull = if source.Pull and source.Pull.Magnitude > 0.01 then source.Pull.Unit else nil,
 	}
 	local radius = math.max(0.1, source.Radius)
 	local damageDealt = 0
@@ -1231,6 +1178,10 @@ function DestructionEngine.Strike(player: Player, source: DamageSource, hitPosit
 	scheduleCleanup(attack)
 	resolveAttack(player, source, attack, levelled, damageDealt)
 
+	-- Workers only damage buildings
+	if source.FromWorker then
+		return
+	end
 	for _, target in damageTargets do
 		-- On its own thread, so an error in one can't undo or block an attack
 		task.spawn(target, player, source, hitPosition)

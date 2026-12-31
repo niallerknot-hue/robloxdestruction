@@ -1,54 +1,90 @@
 --!strict
--- Weapon input: aiming, hold to keep swinging, the swing animation and the touch swing button.
+-- Weapon input: aiming, swinging, the hammer's charge and leap, throws, the horn and the touch button.
+-- The client only asks; WeaponService decides what happens.
+local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
-local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
-local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Constants = require(Shared:WaitForChild("Constants"))
+local Types = require(Shared:WaitForChild("Types"))
+local WeaponData = require(Shared:WaitForChild("WeaponData"))
 local SiegeController = require(script.Parent.SiegeController)
 local SiegeState = require(script.Parent.SiegeState)
 local SoundController = require(script.Parent.SoundController)
 local Strikes = require(script.Parent.Strikes)
 local VehicleState = require(script.Parent.VehicleState)
 local VFXController = require(script.Parent.VFXController)
+local WeaponEffects = require(script.Parent.WeaponEffects)
+local WeaponHUD = require(script.Parent.WeaponHUD)
 
-local DEFAULT_COOLDOWN = 0.65
+local CHARGE_SECONDS = 1.05 -- a shade over the server's second
+local LEAP_DISTANCE = 14
+local LEAP_HEIGHT = 7
+local LEAP_SECONDS = 0.5
+local DETONATE_ACTION = "DetonateBarrels"
+local TAP_SECONDS = 0.3 -- a right click longer or further than this was turning the camera
+local TAP_PIXELS = 8
+
+local BUTTON_TEXT: { [string]: string } = {
+	war_hammer = "SWING",
+	grapple_chain = "HOOK",
+	powder_barrels = "THROW",
+	dragon_horn = "CALL",
+}
 
 local CombatController = {}
 local player = Players.LocalPlayer
 
-local attackRemote: RemoteEvent
+local actionRemote: RemoteEvent
 local activeTool: Tool? = nil
 local lastAttackTime = 0
 local holding = false
 local looping = false
+local leaping = false
 local buttonHeld = false
 local heldInputs: { [InputObject]: boolean } = {}
 local lastTouch: Vector2? = nil
 local connections: { RBXScriptConnection } = {}
 local characterConnections: { RBXScriptConnection } = {}
 
-local swingTween: Tween? = nil
+local poseToken = 0
+local tweens: { Tween } = {}
 local swingWeld: Weld? = nil
 local swingBase = CFrame.identity
-local swingToken = 0
-local loopToken = 0
+local shoulder: (Motor6D | AnimationConstraint)? = nil -- newer avatars have AnimationConstraints for joints
+local armRaise = Instance.new("NumberValue") -- degrees the arm is lifted above where the animation holds it
+local chargeGlow: PointLight? = nil
+
+local rightClick: { At: number, Moved: number }? = nil
 
 local touchButton: TextButton
 local crosshair: Frame
 
--- Puts the grip weld back where the server left it and abandons any running swing
-local function resetSwing()
-	swingToken += 1
-	if swingTween then
-		swingTween:Cancel()
-		swingTween = nil
+-- Puts the grip and shoulder back where they were and abandons any running motion
+local function resetPose()
+	poseToken += 1
+	for _, tween in tweens do
+		tween:Cancel()
 	end
+	table.clear(tweens)
 	if swingWeld then
 		swingWeld.C1 = swingBase
 		swingWeld = nil
+	end
+	shoulder = nil
+	armRaise.Value = 0
+end
+
+local function stopCharge()
+	SoundController.StopLoop("charge")
+	WeaponHUD.SetCharge(nil)
+	if chargeGlow then
+		chargeGlow:Destroy()
+		chargeGlow = nil
 	end
 end
 
@@ -63,71 +99,94 @@ local function gripWeld(character: Model): Weld?
 	return nil
 end
 
--- The jackhammer and chainsaws run while attacking, and fade out when the attacks stop
-local function stopWeaponLoop()
-	loopToken += 1
-	SoundController.StopLoop("weapon")
-end
-
-local function playWeaponSound(weaponId: string, root: BasePart, cooldown: number)
-	local loop = Strikes.LoopSounds[weaponId]
-	if not loop then
-		SoundController.Play(Strikes.SwingSounds[weaponId] or "SwingSledge", nil, { Own = true })
-		return
-	end
-	SoundController.StartLoop("weapon", loop, root)
-	loopToken += 1
-	local token = loopToken
-	task.delay(cooldown + 0.15, function()
-		if token == loopToken then
-			stopWeaponLoop()
-		end
-	end)
-end
-
-local function playSwing(character: Model, tool: Tool, ranged: boolean, cooldown: number)
-	-- The default Animate script reads this value and plays the arm slash
-	if not ranged then
-		local anim = Instance.new("StringValue")
-		anim.Name = "toolanim"
-		anim.Value = "Slash"
-		anim.Parent = tool
-	end
-
-	resetSwing()
+-- Remembers the joints before a motion, after putting back anything still moving
+local function grabJoints(character: Model)
+	resetPose()
 	local weld = gripWeld(character)
-	if not weld then
-		return
+	if weld then
+		swingWeld = weld
+		swingBase = weld.C1
 	end
-	swingWeld = weld
-	swingBase = weld.C1
-	local token = swingToken
-	local length = Strikes.SwingLength(cooldown)
+	local arm = character:FindFirstChild("RightUpperArm")
+	local motor = arm and arm:FindFirstChild("RightShoulder")
+	if motor and (motor:IsA("Motor6D") or motor:IsA("AnimationConstraint")) then
+		shoulder = motor :: any
+	end
+end
 
-	-- C1 is relative to the handle, so post-multiplying rotates the weapon about the hand
-	local windUp = if ranged then CFrame.identity else CFrame.Angles(0, 0, math.rad(-35))
-	local strike = if ranged then CFrame.new(0, 0, -0.5) else CFrame.Angles(0, 0, math.rad(55))
-	local steps = {
-		{ CFrame = swingBase * windUp, Time = length * Strikes.WindUp },
-		{ CFrame = swingBase * strike, Time = length * Strikes.Strike },
-		{ CFrame = swingBase, Time = length * 0.45 },
-	}
+local function tween(object: Instance, seconds: number, goal: { [string]: any })
+	local info = TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local made = TweenService:Create(object, info, goal)
+	table.insert(tweens, made)
+	made:Play()
+end
 
+-- wrist turns the weapon about the hand, arm raises the whole arm forward and up (degrees)
+local function moveTo(wrist: number, arm: number, seconds: number)
+	if swingWeld then
+		-- Post-multiplying C1 rotates the weapon about the hand. Every tool's Grip is turned a quarter, which makes
+		-- X the axis that tips it forwards.
+		tween(swingWeld, seconds, { C1 = swingBase * CFrame.Angles(math.rad(wrist), 0, 0) })
+	end
+	if shoulder then
+		tween(armRaise, seconds, { Value = arm })
+	end
+end
+
+type Step = { Wrist: number, Arm: number, Time: number }
+
+local function play(character: Model, steps: { Step })
+	grabJoints(character)
+	local token = poseToken
 	task.spawn(function()
 		for _, step in steps do
-			if token ~= swingToken then
+			if token ~= poseToken then
 				return
 			end
-			local tween = TweenService:Create(
-				weld,
-				TweenInfo.new(step.Time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ C1 = step.CFrame }
-			)
-			swingTween = tween
-			tween:Play()
+			moveTo(step.Wrist, step.Arm, step.Time)
 			task.wait(step.Time)
 		end
+		if token == poseToken then
+			resetPose()
+		end
 	end)
+end
+
+local function body(): (Model?, BasePart?, Humanoid?)
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0 then
+		return nil, nil, nil
+	end
+	return character, root, humanoid
+end
+
+local function canUse(tool: Tool): boolean
+	local character = body()
+	return activeTool == tool
+		and character ~= nil
+		and tool.Parent == character
+		and not SiegeState.Seated
+		and VehicleState.Current == nil
+end
+
+local function weaponOf(tool: Tool): string
+	local id = tool:GetAttribute("WeaponId")
+	return if typeof(id) == "string" and WeaponData.Weapons[id] then id else WeaponData.StarterId
+end
+
+local function levelOf(tool: Tool): number
+	local level = tool:GetAttribute("Level")
+	return if typeof(level) == "number" then math.clamp(level, 1, WeaponData.MaxLevel) else 1
+end
+
+local function statsOf(tool: Tool): Types.WeaponLevel
+	return WeaponData.Weapons[weaponOf(tool)].Levels[levelOf(tool)]
+end
+
+local function send(action: string, position: Vector3)
+	actionRemote:FireServer(action, position)
 end
 
 local function usingGamepad(): boolean
@@ -147,24 +206,34 @@ local function aimRay(camera: Camera): Ray
 	return camera:ViewportPointToRay(mouse.X, mouse.Y)
 end
 
-local function aimPosition(character: Model, root: BasePart): Vector3
+local function solidParams(): RaycastParams
+	local ignore: { Instance } = {}
+	for _, other in Players:GetPlayers() do
+		if other.Character then
+			table.insert(ignore, other.Character)
+		end
+	end
+	for _, name in { "DestructionDebris", "WeaponEffects" } do
+		local folder = workspace:FindFirstChild(name)
+		if folder then
+			table.insert(ignore, folder)
+		end
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ignore
+	params.RespectCanCollide = true
+	return params
+end
+
+local function aimPosition(root: BasePart, reach: number): Vector3
 	local camera = workspace.CurrentCamera
-	local reach = Constants.Combat.LauncherReach
 	if not camera then
 		return root.Position + root.CFrame.LookVector * reach
 	end
 	local ray = aimRay(camera)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local ignore: { Instance } = { character }
-	local debris = workspace:FindFirstChild("DestructionDebris")
-	if debris then
-		table.insert(ignore, debris)
-	end
-	params.FilterDescendantsInstances = ignore
-
 	local length = reach + (camera.CFrame.Position - root.Position).Magnitude
-	local result = workspace:Raycast(ray.Origin, ray.Direction * length, params)
+	local result = workspace:Raycast(ray.Origin, ray.Direction * length, solidParams())
 	local hit = if result then result.Position else ray.Origin + ray.Direction * length
 	local offset = hit - root.Position
 	if offset.Magnitude > reach then
@@ -173,106 +242,162 @@ local function aimPosition(character: Model, root: BasePart): Vector3
 	return hit
 end
 
-local function cooldownOf(tool: Tool): number
-	local cooldown = tool:GetAttribute("Cooldown")
-	return if typeof(cooldown) == "number" then cooldown else DEFAULT_COOLDOWN
+local function facingOf(root: BasePart): Vector3
+	local look = root.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	return if flat.Magnitude > 0 then flat.Unit else Vector3.new(0, 0, -1)
 end
 
--- Terrain, paving or a wall that can't be destroyed, between the player and where the swing lands
-local function hitsGround(root: BasePart, impact: Vector3): boolean
-	local ignore: { Instance } = {}
-	for _, other in Players:GetPlayers() do
-		if other.Character then
-			table.insert(ignore, other.Character)
-		end
+local function face(root: BasePart, position: Vector3)
+	local at = Vector3.new(position.X, root.Position.Y, position.Z)
+	if (at - root.Position).Magnitude > 1 then
+		root.CFrame = CFrame.lookAt(root.Position, at)
 	end
-	local debris = workspace:FindFirstChild("DestructionDebris")
-	if debris then
-		table.insert(ignore, debris)
-	end
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = ignore
-	params.RespectCanCollide = true
-	local offset = impact - root.Position
-	-- Level, and angled down towards the foot of the swing
-	return workspace:Raycast(root.Position, offset, params) ~= nil
-		or workspace:Raycast(root.Position, offset - Vector3.new(0, 2.5, 0), params) ~= nil
 end
 
--- Our own strike is heard at the moment the weapon lands, without waiting for the server. What it will hit is
+---- War Hammer ----
+
+-- Our own strike is heard at the moment the hammer lands, without waiting for the server. What it will hit is
 -- looked up now, before the server can have broken it.
-local function strikeAtContact(tool: Tool, weaponId: string, root: BasePart, impact: Vector3, cooldown: number)
-	local weapon = WeaponData[weaponId]
-	local target = weapon and Strikes.FindTarget(impact, weapon.Radius)
-	local struck = target ~= nil or hitsGround(root, impact)
-	local contact = Strikes.ContactTime(cooldown, false)
-	local swing = Strikes.NoteSwing(weaponId, impact, contact, struck)
+local function strikeAtContact(tool: Tool, root: BasePart, impact: Vector3, stats: Types.WeaponLevel)
+	local target = Strikes.FindTarget(impact, stats.Radius)
+	local struck = target ~= nil
+		or workspace:Raycast(root.Position, impact - root.Position - Vector3.new(0, 2.5, 0), solidParams()) ~= nil
+	local contact = Strikes.ContactTime(stats.Cooldown)
+	local swing = Strikes.NoteSwing("war_hammer", impact, contact, struck)
 	if not struck then
 		return
 	end
 	task.delay(contact, function()
-		if activeTool ~= tool or SiegeState.Seated or VehicleState.Current then
+		if not canUse(tool) then
 			swing.Struck = false -- interrupted, so leave it to the server's reply
 			return
 		end
 		local position = if target then target.Position else impact
-		Strikes.PlayStrike(if target then target.Material else nil, position, player.UserId, weaponId)
+		Strikes.PlayStrike(if target then target.Material else nil, position, player.UserId)
 		if target then
 			swing.Puffed = true
 			VFXController.Puff(target.Position, target.Color, target.Material, 0)
 		end
-		VFXController.Shake(if target then 0.12 else 0.07, 0.12)
+		VFXController.Shake(if target then 0.18 else 0.08, 0.14)
 	end)
 end
 
-local function attack()
-	local tool = activeTool
-	local character = player.Character
-	if SiegeState.Seated or VehicleState.Current or not tool or not character or tool.Parent ~= character then
-		return
+local function swingHammer(tool: Tool, character: Model, root: BasePart)
+	local stats = statsOf(tool)
+	local impact = root.Position + facingOf(root) * Constants.Combat.MeleeReach
+	-- The strike lands on a wall in the way rather than behind it, as the server will have it
+	local wall = workspace:Raycast(root.Position, impact - root.Position, solidParams())
+	if wall and (wall.Position - root.Position).Magnitude < Constants.Combat.MeleeReach - 1 then
+		impact = wall.Position
 	end
-	local root = character:FindFirstChild("HumanoidRootPart")
-	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if not root or not root:IsA("BasePart") or not humanoid or humanoid.Health <= 0 then
-		return
-	end
+	strikeAtContact(tool, root, impact, stats)
 
-	local cooldown = cooldownOf(tool)
-	local now = os.clock()
-	if now - lastAttackTime < cooldown then
-		return
-	end
-	lastAttackTime = now
-
-	local ranged = tool:GetAttribute("AimMode") == "Mouse"
-	local id = tool:GetAttribute("WeaponId")
-	local weaponId = if typeof(id) == "string" then id else "sledgehammer"
-	local impact: Vector3
-	if ranged then
-		impact = aimPosition(character, root)
-		local muzzle = tool:FindFirstChild("Muzzle", true)
-		local from = if muzzle and muzzle:IsA("Attachment") then muzzle.WorldPosition else root.Position
-		local color = if weaponId == "plasma_annihilator"
-			then Color3.fromRGB(0, 180, 255)
-			else Color3.fromRGB(255, 140, 40)
-		VFXController.Tracer(from, impact, color)
-		-- The explosion is the strike; it waits for the shot to arrive
-		Strikes.NoteSwing(weaponId, impact, Strikes.ContactTime(cooldown, true), true)
-	else
-		local look = root.CFrame.LookVector
-		local flat = Vector3.new(look.X, 0, look.Z)
-		local direction = if flat.Magnitude > 0 then flat.Unit else Vector3.new(0, 0, -1)
-		impact = root.Position + direction * Constants.Combat.MeleeReach
-		strikeAtContact(tool, weaponId, root, impact, cooldown)
-	end
-
-	playSwing(character, tool, ranged, cooldown)
-	playWeaponSound(weaponId, root, cooldown)
-	attackRemote:FireServer(CFrame.new(impact))
+	local anim = Instance.new("StringValue") -- the default Animate script plays the arm slash
+	anim.Name = "toolanim"
+	anim.Value = "Slash"
+	anim.Parent = tool
+	local length = Strikes.SwingLength(stats.Cooldown)
+	play(character, {
+		{ Wrist = -20, Arm = 55, Time = length * Strikes.WindUp },
+		{ Wrist = 60, Arm = -25, Time = length * Strikes.Strike },
+		{ Wrist = 0, Arm = 0, Time = length * 0.45 },
+	})
+	-- A bigger head sounds heavier
+	SoundController.Play("SwingSledge", nil, { Own = true, Pitch = 1.08 - levelOf(tool) * 0.04 })
+	send("Swing", impact)
 end
 
--- Keeps attacking while the button, key, trigger or finger stays down
+-- Where the leap would come down: up to LEAP_DISTANCE ahead, short of walls
+local function landing(root: BasePart, humanoid: Humanoid): Vector3
+	local params = solidParams()
+	local forward = facingOf(root)
+	local distance = LEAP_DISTANCE
+	for _, drop in { 0, 1.8 } do
+		local from = root.Position - Vector3.new(0, drop, 0)
+		local hit = workspace:Raycast(from, forward * (LEAP_DISTANCE + 2), params)
+		if hit then
+			distance = math.min(distance, math.max((hit.Position - from).Magnitude - 2.5, 0))
+		end
+	end
+	local target = root.Position + forward * distance
+	local ground = workspace:Raycast(target + Vector3.new(0, 6, 0), Vector3.new(0, -20, 0), params)
+	if ground then
+		local standing = ground.Position.Y + humanoid.HipHeight + root.Size.Y / 2
+		if math.abs(standing - root.Position.Y) <= 8 then
+			return Vector3.new(target.X, standing, target.Z)
+		end
+	end
+	return target
+end
+
+-- The view widens on the way up and snaps tight as the hammer lands
+local function punchView()
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local rest = camera.FieldOfView
+	local out = TweenInfo.new(LEAP_SECONDS * 0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+	TweenService:Create(camera, out, { FieldOfView = rest + 10 }):Play()
+	task.delay(LEAP_SECONDS, function()
+		camera.FieldOfView = rest - 7
+		local back = TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(camera, back, { FieldOfView = rest }):Play()
+	end)
+end
+
+local function leapAndSlam(tool: Tool, root: BasePart, humanoid: Humanoid)
+	leaping = true
+	local stats = statsOf(tool)
+	local from = root.Position
+	local to = landing(root, humanoid)
+	local facing = CFrame.lookAt(Vector3.zero, facingOf(root))
+	local ceiling = workspace:Raycast(from, Vector3.new(0, LEAP_HEIGHT + 3, 0), solidParams())
+	local height = if ceiling then math.max(ceiling.Position.Y - from.Y - 3, 0) else LEAP_HEIGHT
+	local started = os.clock()
+	local swung = false
+	local token = poseToken
+	punchView()
+	SoundController.Play("SwingDemolisher", nil, { Own = true, Volume = 1.3 })
+
+	local connection: RBXScriptConnection
+	connection = RunService.Heartbeat:Connect(function()
+		local share = math.min((os.clock() - started) / LEAP_SECONDS, 1)
+		if not canUse(tool) then
+			connection:Disconnect()
+			leaping = false
+			resetPose()
+			return
+		end
+		-- Hangs at the top of the leap, then comes down fast
+		local u = share + 0.65 * math.sin(share * 2 * math.pi) / (2 * math.pi)
+		local position = from:Lerp(to, u) + Vector3.new(0, height * 4 * u * (1 - u), 0)
+		root.CFrame = facing + position
+		root.AssemblyLinearVelocity = Vector3.zero
+		if share >= 0.68 and not swung and token == poseToken then
+			swung = true
+			moveTo(100, 20, LEAP_SECONDS * 0.3)
+		end
+		if share < 1 then
+			return
+		end
+		connection:Disconnect()
+		leaping = false
+		local centre = to + facing.LookVector * 3 - Vector3.new(0, 1, 0)
+		WeaponEffects.SlamImpact(centre, stats.SlamRadius :: number, player.UserId)
+		lastAttackTime = os.clock()
+		WeaponHUD.Expect("war_hammer", stats.SlamCooldown :: number)
+		-- A moment for the server to see where we landed
+		task.delay(0.08, send, "Slam", centre)
+		task.delay(0.3, function()
+			if activeTool == tool then
+				resetPose()
+			end
+		end)
+	end)
+end
+
 local function isHeld(): boolean
 	if not holding then
 		return false
@@ -288,6 +413,138 @@ local function isHeld(): boolean
 	return false
 end
 
+-- Held on after a swing: draw the hammer overhead. Letting go once it is ready leaps and slams.
+local function chargeSlam(tool: Tool)
+	local character, root, humanoid = body()
+	if not character or not root or not humanoid then
+		return
+	end
+	grabJoints(character)
+	local token = poseToken
+	moveTo(-25, 80, CHARGE_SECONDS * 0.7)
+	send("Charge", root.Position)
+	local head = tool:FindFirstChild("HammerHead")
+	if head and head:IsA("BasePart") then
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 170, 60)
+		light.Range = 6
+		light.Brightness = 0
+		light.Parent = head
+		chargeGlow = light
+	end
+	SoundController.StartLoop("charge", "ChargeLoop", root)
+
+	local started = os.clock()
+	local ready = false
+	while canUse(tool) and isHeld() and token == poseToken do
+		local share = math.min((os.clock() - started) / CHARGE_SECONDS, 1)
+		WeaponHUD.SetCharge(share)
+		SoundController.SetLoopLevel("charge", 0.3 + 0.7 * share, 0.6 + 1.6 * share)
+		if chargeGlow then
+			chargeGlow.Range = 6 + 10 * share
+			chargeGlow.Brightness = if ready then 1.6 + 0.6 * math.sin(os.clock() * 25) else 1.2 * share
+		end
+		if share >= 1 and not ready then
+			ready = true
+			SoundController.Play("ChargeReady", nil, { Own = true })
+			local above = root.Position + Vector3.new(0, 4, 0)
+			VFXController.Puff(above, Color3.fromRGB(255, 200, 80), Enum.Material.Metal, 6)
+		end
+		task.wait()
+	end
+	stopCharge()
+	-- Released, not interrupted
+	if ready and canUse(tool) and token == poseToken then
+		leapAndSlam(tool, root, humanoid)
+	elseif token == poseToken then
+		resetPose()
+	end
+end
+
+---- Throws and the horn ----
+
+local function throwHook(tool: Tool, character: Model, root: BasePart)
+	if not WeaponHUD.IsReady("grapple_chain") then
+		return
+	end
+	local position = aimPosition(root, statsOf(tool).Range :: number)
+	face(root, position)
+	WeaponHUD.Expect("grapple_chain", 1)
+	play(character, {
+		{ Wrist = -40, Arm = 70, Time = 0.08 },
+		{ Wrist = 70, Arm = -10, Time = 0.1 },
+		{ Wrist = 0, Arm = 0, Time = 0.4 },
+	})
+	send("Hook", position)
+end
+
+local function throwBarrel(tool: Tool, character: Model, root: BasePart)
+	if WeaponHUD.Stock() < 1 then
+		SoundController.Play("Click")
+		return
+	end
+	local position = aimPosition(root, statsOf(tool).Range :: number)
+	face(root, position)
+	play(character, {
+		{ Wrist = -30, Arm = 80, Time = 0.08 },
+		{ Wrist = 60, Arm = 10, Time = 0.1 },
+		{ Wrist = 0, Arm = 0, Time = 0.15 },
+	})
+	send("Throw", position)
+end
+
+local function blowHorn(tool: Tool, character: Model, root: BasePart)
+	if not WeaponHUD.IsReady("dragon_horn") then
+		return
+	end
+	local position = aimPosition(root, statsOf(tool).Range :: number)
+	face(root, position)
+	WeaponHUD.Expect("dragon_horn", 1)
+	play(character, {
+		{ Wrist = 25, Arm = 55, Time = 0.25 },
+		{ Wrist = 35, Arm = 65, Time = 1.4 },
+		{ Wrist = 0, Arm = 0, Time = 0.3 },
+	})
+	send("Dragon", position)
+end
+
+local function detonate()
+	local tool = activeTool
+	if tool and canUse(tool) and weaponOf(tool) == "powder_barrels" and WeaponHUD.Placed() > 0 then
+		SoundController.Play("Click")
+		send("Detonate", Vector3.zero)
+	end
+end
+
+---- Input ----
+
+local function attack()
+	local tool = activeTool
+	local character, root = body()
+	if not tool or not character or not root or leaping or not canUse(tool) then
+		return
+	end
+	local now = os.clock()
+	local weaponId = weaponOf(tool)
+	-- Hook and horn wait on the server's readiness instead
+	local paced = weaponId == "war_hammer" or weaponId == "powder_barrels"
+	if now - lastAttackTime < (if paced then statsOf(tool).Cooldown else 0.5) then
+		return
+	end
+	lastAttackTime = now
+	if weaponId == "war_hammer" then
+		swingHammer(tool, character, root)
+	elseif weaponId == "grapple_chain" then
+		throwHook(tool, character, root)
+	elseif weaponId == "powder_barrels" then
+		throwBarrel(tool, character, root)
+	else
+		blowHorn(tool, character, root)
+	end
+end
+
+-- While the button, key, trigger or finger stays down: the hammer charges when its slam is ready and otherwise
+-- keeps swinging, and barrels keep flying
 local function startAttacking()
 	holding = true
 	attack()
@@ -300,7 +557,23 @@ local function startAttacking()
 		while activeTool and isHeld() do
 			task.wait()
 			local tool = activeTool
-			if tool and isHeld() and os.clock() - lastAttackTime >= cooldownOf(tool) then
+			if not tool or not isHeld() or leaping then
+				continue
+			end
+			local weaponId = weaponOf(tool)
+			local since = os.clock() - lastAttackTime
+			local _, _, humanoid = body()
+			if
+				weaponId == "war_hammer"
+				and WeaponHUD.IsReady(weaponId)
+				and since >= Strikes.SwingLength(statsOf(tool).Cooldown)
+				and humanoid
+				and not humanoid.SeatPart
+				and canUse(tool)
+			then
+				chargeSlam(tool)
+				break -- a fresh press starts again
+			elseif (weaponId == "war_hammer" or weaponId == "powder_barrels") and since >= statsOf(tool).Cooldown then
 				attack()
 			end
 		end
@@ -312,25 +585,39 @@ local function stopAttacking()
 	holding = false
 end
 
--- The touch swing button, and the centre crosshair for launchers aimed by touch or gamepad
+-- The touch button, and the centre crosshair for weapons aimed by touch or gamepad
 local function setAimControls()
 	-- A siege engine brings its own fire button and reticle
 	local tool = if SiegeState.Seated or VehicleState.Current then nil else activeTool
 	touchButton.Visible = tool ~= nil and UserInputService.TouchEnabled
+	touchButton.Text = if tool then BUTTON_TEXT[weaponOf(tool)] else "SWING"
 	crosshair.Visible = tool ~= nil
 		and tool:GetAttribute("AimMode") == "Mouse"
 		and (UserInputService.TouchEnabled or usingGamepad())
+	WeaponHUD.SetWeapon(if tool then weaponOf(tool) else nil, if tool then levelOf(tool) else nil)
+end
+
+local function onDetonateAction(_: string, state: Enum.UserInputState): Enum.ContextActionResult
+	-- With nothing placed, R and L1 are left to whatever else uses them
+	if WeaponHUD.Placed() == 0 then
+		return Enum.ContextActionResult.Pass
+	end
+	if state == Enum.UserInputState.Begin then
+		detonate()
+	end
+	return Enum.ContextActionResult.Sink
 end
 
 local function releaseTool()
-	stopWeaponLoop()
 	for _, connection in connections do
 		connection:Disconnect()
 	end
 	table.clear(connections)
+	ContextActionService:UnbindAction(DETONATE_ACTION)
 	stopAttacking()
 	buttonHeld = false
-	resetSwing()
+	stopCharge()
+	resetPose()
 	activeTool = nil
 	setAimControls()
 end
@@ -340,20 +627,27 @@ local function equipTool(tool: Tool)
 		return
 	end
 	releaseTool()
-	if not tool:GetAttribute("AimMode") then
-		local weaponId = tool:GetAttribute("WeaponId")
-		if typeof(weaponId) == "string" and WeaponData[weaponId] then
-			tool:SetAttribute("AimMode", WeaponData[weaponId].AimMode)
-		end
-	end
 	activeTool = tool
+	lastAttackTime = 0
 	table.insert(connections, tool.Activated:Connect(startAttacking))
 	table.insert(connections, tool.Deactivated:Connect(stopAttacking))
+	table.insert(connections, tool:GetAttributeChangedSignal("Level"):Connect(setAimControls))
+	if weaponOf(tool) == "powder_barrels" then
+		ContextActionService:BindActionAtPriority(
+			DETONATE_ACTION,
+			onDetonateAction,
+			false,
+			Enum.ContextActionPriority.High.Value,
+			Enum.KeyCode.R,
+			Enum.KeyCode.ButtonL1
+		)
+	end
 	setAimControls()
 end
 
 local function onCharacter(character: Model)
 	releaseTool()
+	leaping = false
 	for _, connection in characterConnections do
 		connection:Disconnect()
 	end
@@ -378,7 +672,7 @@ local function onCharacter(character: Model)
 	task.spawn(function()
 		local humanoid = character:WaitForChild("Humanoid", 10)
 		if humanoid and humanoid:IsA("Humanoid") and player.Character == character then
-			table.insert(characterConnections, humanoid.Died:Connect(stopWeaponLoop))
+			table.insert(characterConnections, humanoid.Died:Connect(releaseTool))
 		end
 	end)
 	for _, child in character:GetChildren() do
@@ -462,11 +756,7 @@ local function buildTouchControls()
 	end)
 end
 
-function CombatController.Init()
-	attackRemote = ReplicatedStorage:WaitForChild(Constants.Remotes.RequestAttack) :: RemoteEvent
-	buildTouchControls()
-	UserInputService.LastInputTypeChanged:Connect(setAimControls)
-
+local function bindInput()
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
@@ -476,11 +766,39 @@ function CombatController.Init()
 			heldInputs[input] = true
 		elseif input.UserInputType == Enum.UserInputType.MouseButton1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
 			heldInputs[input] = true
+		elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+			rightClick = { At = os.clock(), Moved = 0 }
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if rightClick and input.UserInputType == Enum.UserInputType.MouseMovement then
+			rightClick.Moved += Vector2.new(input.Delta.X, input.Delta.Y).Magnitude
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
 		heldInputs[input] = nil
+		if input.UserInputType == Enum.UserInputType.MouseButton2 and rightClick then
+			if os.clock() - rightClick.At < TAP_SECONDS and rightClick.Moved < TAP_PIXELS then
+				detonate()
+			end
+			rightClick = nil
+		end
 	end)
+end
+
+function CombatController.Init()
+	actionRemote = ReplicatedStorage:WaitForChild(Constants.Remotes.WeaponAction) :: RemoteEvent
+	buildTouchControls()
+	WeaponHUD.Init(detonate)
+	WeaponEffects.Init()
+	-- After the animations have set the arm for this frame
+	RunService.Stepped:Connect(function()
+		if shoulder and armRaise.Value ~= 0 then
+			shoulder.Transform *= CFrame.Angles(math.rad(armRaise.Value), 0, 0)
+		end
+	end)
+	UserInputService.LastInputTypeChanged:Connect(setAimControls)
+	bindInput()
 
 	if player.Character then
 		onCharacter(player.Character)
@@ -491,8 +809,8 @@ function CombatController.Init()
 	local function onTakeControls()
 		stopAttacking()
 		buttonHeld = false
-		resetSwing()
-		stopWeaponLoop()
+		stopCharge()
+		resetPose()
 		setAimControls()
 	end
 	SiegeState.onSeat(onTakeControls)

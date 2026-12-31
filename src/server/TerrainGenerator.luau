@@ -2,6 +2,7 @@
 local Workspace = game:GetService("Workspace")
 
 local RailLayout = require(script.Parent.World.RailLayout)
+local TownPlan = require(script.Parent.Village.TownPlan)
 
 local TerrainGenerator = {}
 
@@ -109,32 +110,26 @@ local SPRING_PROFILE = {
 }
 TerrainGenerator.Spring = { X = SPRING_X, Z = SPRING_Z, Profile = SPRING_PROFILE }
 
--- Village lanes on the flat pad, between the building footprints in docs/MAP.md. Material only.
+-- Roads on the flat village pad. The town's own lanes come from TownPlan. Material only.
 local STREET_HALF_WIDTH = 4
+local TOWN_LANE_HALF_WIDTH = 5.5
 local VILLAGE_STREETS: { { points: { { number } }, material: Enum.Material } } = {
-	-- Plaza to the castle road
+	-- East gate to the castle road
+	{ points = { { 112, 0 }, { 140, 0 } }, material = Enum.Material.Cobblestone },
+	-- North gate, past the barn, to the crossing for the hills
 	{
-		points = { { 28, 8 }, { 60, 8 }, { 76, -7 }, { 118, -7 }, { 132, 0 }, { 140, 0 } },
+		points = { { 17, -34 }, { 17, -50 }, { -20, -50 }, { -20, -102 }, { 16, -105 } },
 		material = Enum.Material.Cobblestone,
 	},
-	-- East street to the lake path
-	{
-		points = { { 76, -7 }, { 72, 30 }, { 72, 102 }, { 92, 108 }, { 140, 110 } },
-		material = Enum.Material.Cobblestone,
-	},
-	-- Church, past the west side of the barn
-	{ points = { { -20, -28 }, { -20, -102 }, { 16, -105 } }, material = Enum.Material.Cobblestone },
-	-- Farm yard
-	{ points = { { -20, -50 }, { 2, -50 } }, material = Enum.Material.Ground },
-	-- South row
-	{ points = { { 2, 28 }, { 2, 102 } }, material = Enum.Material.Cobblestone },
-	{ points = { { -44, 102 }, { 72, 102 } }, material = Enum.Material.Cobblestone },
-	-- Hamlet
-	{ points = { { -44, 102 }, { -101, 120 }, { -101, 165 } }, material = Enum.Material.Ground },
+	-- South gate to the lake path
+	{ points = { { 20, 108 }, { 26, 118 }, { 80, 118 }, { 140, 110 } }, material = Enum.Material.Cobblestone },
+	-- Hamlet and the southern cottage
+	{ points = { { 20, 118 }, { -45, 122 }, { -101, 120 }, { -101, 165 } }, material = Enum.Material.Ground },
+	{ points = { { -45, 122 }, { -45, 131 } }, material = Enum.Material.Ground },
 	{ points = { { -101, 120 }, { -134, 110 } }, material = Enum.Material.Ground },
-	-- River dock
+	-- River gate to the dock
 	{
-		points = { { -28, 10 }, { -60, 10 }, { -140, 40 }, { -220, 60 }, { -244, 60 } },
+		points = { { -75, 22 }, { -100, 28 }, { -140, 40 }, { -220, 60 }, { -244, 60 } },
 		material = Enum.Material.Ground,
 	},
 }
@@ -268,6 +263,26 @@ local function distanceToPath(points: { { number } }, x: number, z: number): (nu
 	return best, bestAlong
 end
 
+-- The road surface inside and around the town, or nil for open ground
+local function villageRoad(x: number, z: number): Enum.Material?
+	for _, lane in TownPlan.Lanes do
+		if distanceToPath(lane.Points, x, z) <= TOWN_LANE_HALF_WIDTH then
+			return Enum.Material.Cobblestone
+		end
+	end
+	for _, street in VILLAGE_STREETS do
+		if distanceToPath(street.points, x, z) <= STREET_HALF_WIDTH then
+			return street.material
+		end
+	end
+	-- Trodden earth in the yards and alleys within the walls
+	local town = TownPlan.Bounds
+	if x >= town.MinX and x <= town.MaxX and z >= town.MinZ and z <= town.MaxZ then
+		return Enum.Material.Ground
+	end
+	return nil
+end
+
 local function smoothStep(t: number): number
 	t = math.clamp(t, 0, 1)
 	return t * t * (3 - 2 * t)
@@ -393,12 +408,7 @@ local function sampleHeight(x: number, z: number): HeightSample
 		road = Enum.Material.Ground
 	end
 	if not road then
-		for _, street in VILLAGE_STREETS do
-			if distanceToPath(street.points, x, z) <= STREET_HALF_WIDTH then
-				road = street.material
-				break
-			end
-		end
+		road = villageRoad(x, z)
 	end
 	if not road then
 		for _, area in PAVED do

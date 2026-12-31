@@ -29,3 +29,4 @@ Statuses: `todo`, `in-progress`, `review`, `done`, `rejected`.
 | 023 | [Railway and hot air balloon](tasks/023-railway-and-balloon.md) | review | [report](reports/023-railway-and-balloon.md) |
 | 024 | [Dollars only, vehicle guns and upgrades](tasks/024-vehicle-guns-and-dollars-only.md) | review | [Report 024](reports/024-vehicle-guns-and-dollars-only.md) |
 | 025 | [Balloon weapons](tasks/025-balloon-weapons.md) | review | [Report 025](reports/025-balloon-weapons.md) |
+| 027 | [Medieval rework: weapons, money, town, wrecking crew](tasks/027-medieval-rework.md) | review | [report](reports/027-medieval-rework.md) |

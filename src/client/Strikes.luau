@@ -18,7 +18,6 @@ local SAME_POSITION = 0.5
 
 local Strikes = {}
 
-Strikes.TracerSeconds = 0.12 -- a launcher's shot reaching its target
 Strikes.RamContact = 0.3 -- the ram's log reaching the end of its swing
 
 -- Shares of the swing: draw back, then strike. The rest is the return.
@@ -30,29 +29,10 @@ function Strikes.SwingLength(cooldown: number): number
 end
 
 -- Seconds from the start of an attack until it lands
-function Strikes.ContactTime(cooldown: number, ranged: boolean): number
-	if ranged then
-		return Strikes.TracerSeconds
-	end
+-- Seconds from the start of a swing until it lands
+function Strikes.ContactTime(cooldown: number): number
 	return Strikes.SwingLength(cooldown) * (Strikes.WindUp + Strikes.Strike)
 end
-
--- Sound names by weapon id. Loops run while attacking; the rest play once per attack.
-local swingSounds: { [string]: string } = {
-	sledgehammer = "SwingSledge",
-	spiked_sledge = "SwingSpiked",
-	iron_demolisher = "SwingDemolisher",
-	heavy_sledge_axe = "SwingAxe",
-	dynamite_launcher = "FireDynamite",
-	plasma_annihilator = "FirePlasma",
-}
-Strikes.SwingSounds = swingSounds
-
-local loopSounds: { [string]: string } = {
-	industrial_jackhammer = "JackhammerLoop",
-	dual_chainsaws = "ChainsawLoop",
-}
-Strikes.LoopSounds = loopSounds
 
 export type Family = "Wood" | "Stone" | "Glass" | "Metal"
 
@@ -71,12 +51,9 @@ function Strikes.FamilyOf(material: Enum.Material): Family
 	return "Stone"
 end
 
--- The weapon landing. A nil material is solid ground: a dull thud. The axe chops timber with its own sound.
-function Strikes.PlayStrike(material: Enum.Material?, position: Vector3, userId: number?, weaponId: string)
+-- The weapon landing. A nil material is solid ground: a dull thud.
+function Strikes.PlayStrike(material: Enum.Material?, position: Vector3, userId: number?)
 	local name = if material then "Strike" .. Strikes.FamilyOf(material) else "StrikeSoft"
-	if name == "StrikeWood" and weaponId == "heavy_sledge_axe" then
-		name = "StrikeAxe"
-	end
 	SoundController.Play(name, position, {
 		Source = tostring(userId),
 		Own = userId == Players.LocalPlayer.UserId,
@@ -86,7 +63,7 @@ end
 
 local collapses: { { Position: Vector3, At: number } } = {}
 
-local function playCollapse(position: Vector3, timber: boolean)
+local function playCollapse(position: Vector3, timber: boolean, volume: number)
 	local now = os.clock()
 	for index = #collapses, 1, -1 do
 		if now - collapses[index].At >= COLLAPSE_SECONDS then
@@ -96,11 +73,17 @@ local function playCollapse(position: Vector3, timber: boolean)
 		end
 	end
 	table.insert(collapses, { Position = position, At = now })
-	SoundController.Play(if timber then "CollapseTimber" else "Collapse", position)
+	SoundController.Play(if timber then "CollapseTimber" else "Collapse", position, { Volume = volume })
 end
 
 -- Splinter, crumble, shatter or clang over the strike, one per material family, and a rumble when a lot goes
-function Strikes.PlayBreaks(events: { Types.DestructionFxEvent }, hitPosition: Vector3, userId: number?)
+function Strikes.PlayBreaks(
+	events: { Types.DestructionFxEvent },
+	hitPosition: Vector3,
+	userId: number?,
+	volume: number? -- scales every sound, for quieter hits
+)
+	local scale = volume or 1
 	local counts: { [string]: number } = {}
 	local places: { [string]: Vector3 } = {}
 	local total = 0
@@ -116,12 +99,12 @@ function Strikes.PlayBreaks(events: { Types.DestructionFxEvent }, hitPosition: V
 		local size = math.sqrt(broken)
 		SoundController.Play("Break" .. family, places[family], {
 			Source = tostring(userId),
-			Volume = math.clamp(0.7 + 0.2 * size, 0.7, 1.8),
+			Volume = math.clamp(0.7 + 0.2 * size, 0.7, 1.8) * scale,
 			Pitch = math.clamp(1.1 - 0.04 * size, 0.85, 1.1), -- fuller when there is more of it
 		})
 	end
 	if total >= COLLAPSE_PARTS then
-		playCollapse(hitPosition, (counts.Wood or 0) > total / 2)
+		playCollapse(hitPosition, (counts.Wood or 0) > total / 2, scale)
 	end
 end
 

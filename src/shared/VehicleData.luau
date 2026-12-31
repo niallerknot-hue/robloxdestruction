@@ -25,7 +25,7 @@ end
 local VehicleData = {
 	MaxLevel = 5,
 	-- Dollars for levels 1 to 5, before the vehicle's PriceFactor
-	LevelPrices = { 15000, 45000, 120000, 300000, 750000 },
+	LevelPrices = { 2000, 6000, 18000, 50000, 130000 },
 
 	Gun = {
 		Id = "vehicle_gun", -- DamageSource.Id
@@ -46,7 +46,7 @@ local VehicleData = {
 			Name = "Rail Cart",
 			PriceFactor = 1,
 			Upgrades = {
-				{ Id = "Power", Name = "Gun Power", Unit = "damage", Values = { 60, 100, 160, 240, 350, 500 } },
+				{ Id = "Power", Name = "Gun Power", Unit = "damage", Values = { 25, 40, 60, 90, 130, 190 } },
 				{ Id = "FireRate", Name = "Fire Rate", Unit = "shots a second", Values = { 2, 2.5, 3, 3.5, 4.2, 5 } },
 				{ Id = "Speed", Name = "Top Speed", Unit = "speed", Values = { 42, 46, 50, 54, 58, 62 } },
 			},
@@ -56,7 +56,7 @@ local VehicleData = {
 			Name = "Rowboat",
 			PriceFactor = 0.8,
 			Upgrades = {
-				{ Id = "Power", Name = "Gun Power", Unit = "damage", Values = { 60, 100, 160, 240, 350, 500 } },
+				{ Id = "Power", Name = "Gun Power", Unit = "damage", Values = { 25, 40, 60, 90, 130, 190 } },
 				{ Id = "FireRate", Name = "Fire Rate", Unit = "shots a second", Values = { 2, 2.5, 3, 3.5, 4.2, 5 } },
 				{ Id = "Speed", Name = "Top Speed", Unit = "speed", Values = { 18, 21, 24, 27, 30, 34 } },
 			},

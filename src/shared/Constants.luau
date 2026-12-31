@@ -12,7 +12,11 @@ local Constants = {
 		VillageStructure = "VillageStructure",
 	},
 	Remotes = {
-		RequestAttack = "RequestAttack",
+		WeaponAction = "WeaponAction", -- client to server: ("Swing" and so on, position); see WeaponService
+		WeaponEffect = "WeaponEffect", -- server to all clients: (Types.WeaponEffect)
+		WeaponStatus = "WeaponStatus", -- server to one player: (Types.WeaponStatus)
+		CrewChanged = "CrewChanged", -- server to all clients: see WorkerService
+		SetCrewResting = "SetCrewResting", -- client to server: (resting)
 		DamageDealt = "DamageDealt",
 		CurrencyChanged = "CurrencyChanged",
 		BuyItem = "BuyItem",
@@ -70,6 +74,9 @@ local Constants = {
 		MaxFragmentsPerAttack = 120,
 		MaxFxEventsPerAttack = 12,
 		CollapseRewardFraction = 0.5,
+		-- Every payment for destruction is multiplied by one of these. Measured in play, see reports/027.
+		RewardScale = 0.3,
+		WorkerRewardScale = 0.25,
 		RegenBatchSize = 100,
 		RegenBlockedRetryDelay = 5,
 	},
@@ -92,7 +99,7 @@ local Constants = {
 	Combo = {
 		WindowSeconds = 4,
 		BonusPerHit = 0.1,
-		MaxMultiplier = 3,
+		MaxMultiplier = 2,
 	},
 	Rebirth = {
 		BaseCost = 1000000,
@@ -102,7 +109,7 @@ local Constants = {
 	Daily = {
 		CooldownSeconds = 72000, -- 20 hours
 		StreakResetSeconds = 172800, -- 48 hours
-		Rewards = { 250, 500, 1000, 2000, 4000, 7500, 15000 },
+		Rewards = { 100, 150, 200, 300, 400, 600, 1000 },
 	},
 	Quests = {
 		ActiveCount = 3,
@@ -122,12 +129,12 @@ local Constants = {
 	},
 	-- Named areas on the map. Bounds are world X/Z in studs. The first match wins.
 	Zones = {
-		{ Id = "Castle", Name = "Castle Greywall", MinX = 440, MaxX = 775, MinZ = -185, MaxZ = 20, Bonus = 2500 },
-		{ Id = "Market", Name = "Kingsgate Market", MinX = 335, MaxX = 600, MinZ = -190, MaxZ = 70, Bonus = 1500 },
-		{ Id = "Village", Name = "Old English Village", MinX = -220, MaxX = 140, MinZ = -150, MaxZ = 190, Bonus = 100 },
-		{ Id = "Hills", Name = "Watchtower Hills", MinX = 140, MaxX = 335, MinZ = -330, MaxZ = -75, Bonus = 1000 },
-		{ Id = "Lake", Name = "Mirror Lake", MinX = 190, MaxX = 440, MinZ = 110, MaxZ = 355, Bonus = 1000 },
-		{ Id = "Dock", Name = "River Dock", MinX = -300, MaxX = -220, MinZ = 0, MaxZ = 130, Bonus = 500 },
+		{ Id = "Castle", Name = "Castle Greywall", MinX = 440, MaxX = 775, MinZ = -185, MaxZ = 20, Bonus = 150 },
+		{ Id = "Market", Name = "Kingsgate Market", MinX = 335, MaxX = 600, MinZ = -190, MaxZ = 70, Bonus = 125 },
+		{ Id = "Village", Name = "Old English Village", MinX = -220, MaxX = 140, MinZ = -150, MaxZ = 190, Bonus = 50 },
+		{ Id = "Hills", Name = "Watchtower Hills", MinX = 140, MaxX = 335, MinZ = -330, MaxZ = -75, Bonus = 100 },
+		{ Id = "Lake", Name = "Mirror Lake", MinX = 190, MaxX = 440, MinZ = 110, MaxZ = 355, Bonus = 100 },
+		{ Id = "Dock", Name = "River Dock", MinX = -300, MaxX = -220, MinZ = 0, MaxZ = 130, Bonus = 75 },
 	},
 }
 

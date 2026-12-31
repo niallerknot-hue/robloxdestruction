@@ -97,6 +97,10 @@ local function modifyReward(player: Player, summary: Types.AttackSummary): numbe
 		return summary.BaseDollars
 	end
 	local rebirthMultiplier = 1 + data.Rebirths * Constants.Rebirth.BonusPerRebirth
+	-- The crew earns their employer the plain rate: no combo or event, and they don't feed the combo
+	if summary.FromWorker then
+		return math.floor(summary.BaseDollars * rebirthMultiplier + 0.5)
+	end
 	local total = summary.BaseDollars * registerHit(player) * rebirthMultiplier * getEventMultiplier(summary)
 	return math.floor(total + 0.5)
 end
@@ -190,7 +194,8 @@ end
 
 local function onAttackResolved(player: Player, summary: Types.AttackSummary)
 	local data = EconomyManager.GetPlayerData(player)
-	if not data then
+	-- Contracts are the player's own work, not the crew's
+	if not data or summary.FromWorker then
 		return
 	end
 

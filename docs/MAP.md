@@ -16,7 +16,7 @@ village is built by `src/server/World/` into the `ExpandedWorld` folder.
 | Siege Yard pad | 64 x 52 level at y 11, centre (218, 21), turned 15° to run beside the castle road | South of the road, with an 8 stud ramp from the road to its gate. `TerrainGenerator.Yard`. Road verges below it are limited to gentle slopes; its two road-side corners ease towards the road. |
 | River spring | Head of the river at (−264, −292) | Rock ledges (heights 1, 8 and 15) cut into a 20 stud outcrop centred on (−264, −322). `TerrainGenerator.Spring`. |
 | Lake path | (140, 110) → (183, 130) → bridge → (227, 130) → (294, 112) → bridge → (334, 132) → (366, 162), 8 wide | |
-| Village streets | Plaza to the castle road, lake path, church, farm, south row, hamlet and river dock, 8 wide | Painted on the flat pad (`VILLAGE_STREETS`). |
+| Town lanes and roads | Lanes inside the wall from `Village/TownPlan.luau`; roads from the gates to the castle road, hills crossing, lake path, hamlet and river dock | Painted on the flat pad; trodden earth under the rest of the town. |
 | Boundary | Hilly rim on the outer 30 studs, invisible walls at the bounds (`World`) | The river springs from the northern rim near (−264, −292). |
 | Voxel offset | Voxels are written 2 studs below the intended height | So the visible surface matches `GetHeight`. |
 | Level pads | Watchtower, abbey, stone circle, boathouse, dock and the four bridge ends | `TerrainGenerator.Pads`. |
@@ -49,7 +49,7 @@ The route is `src/shared/RailTrack.luau`: one closed loop of about 2,530 studs, 
 | Watchtower Hills | 2141 | (268, 27, -154) | South side |
 | Siege Yard | 2283 | (149, 14, -87) | South side, steps down to the castle road |
 
-- **Track:** rails 5 apart, sleepers, ballast on the ground and a timber trestle where raised more than 3. None of it is destructible. Two level crossings: the dock street at (-202, 55), and north of the church at (-40, -148) for siege engines bound for the hills.
+- **Track:** rails 5 apart, sleepers, ballast on the ground and a timber trestle where raised more than 3. None of it is destructible. Two level crossings: the dock street at (-202, 55), and north of the farm at (-40, -148) for siege engines bound for the hills.
 - **Stations:** platforms are 32 x 10, top 1 above the rail head, inner edge 3.4 from the centre line. Platforms, steps and supports cannot be broken; the canopy, bench, lamp and boards can.
 - **Balloon field:** pad of radius 14 at (-60, -55), top y 0.5, tagged `BalloonPad`. Nothing within 27 of its centre rises above y 14.
 - **Parts:** track 1,438 (budget 1,500), Grand Central 446 (700), other stations 25 to 50 each (110), field 44 (60).
@@ -107,38 +107,42 @@ the castle gate and through the middle and inner gatehouses (all 16 wide, 19 cle
 from the north-east corner of the square, passing east of the guildhall. Widths are computed from the generator data, not
 driven in Roblox.
 
-## Village Footprints
+## The walled town
 
-The village pad (x −220 to 140, z −150 to 190) contains the following building, structure, and ground footprints:
+A market town inside a stone wall, centred on the square (0, 0) with the well and the spawn at (0, 0.55, 16). All
+positions are data in `src/server/Village/TownPlan.luau`; change them there and run `tools/town_check.py`.
 
-| Name | Centre (x, z) | Size (x × z) | Type | Notes |
-|---|---|---|---|---|
-| Town Square Plaza | (0, 0) | 60 × 60 | Ground part | Central cobblestone plaza (non-destructible createGround) |
-| Blacksmith Forge | (38, −10) | 26 × 22 | Building | Commercial street east side, facing West |
-| The Red Lion Tavern | (38, 26) | 26 × 22 | Building | Commercial street east side, facing West |
-| Village Bakery | (−38, −10) | 26 × 22 | Building | Commercial street west side, facing East |
-| Rose Cottage | (−38, 28) | 22 × 18 | Building | West street cottage, facing East |
-| Weaver Cottage | (−16, 55) | 18 × 22 | Building | South cottage, facing South |
-| Thatcher Cottage | (20, 55) | 18 × 22 | Building | South cottage, facing South |
-| Miller's Cottage (East 1) | (100, −60) | 22 × 18 | Building | East street, facing West towards street at x ≈ 80 |
-| Carpenter's Cottage (East 2) | (100, 10) | 22 × 18 | Building | East street, facing West towards street at x ≈ 80 |
-| Baker's Cottage (East 3) | (100, 80) | 22 × 18 | Building | East street, facing West towards street at x ≈ 80 |
-| Village Church | (30, −125) | 58 × 30 | Building | North green, 44×30 stone nave + 14×14 west tower |
-| Meadow Cottage (South 1) | (−40, 125) | 18 × 22 | Building | South row, facing North towards Town Square |
-| Orchard Cottage (South 2) | (0, 125) | 18 × 22 | Building | South row, facing North towards Town Square |
-| Willow Cottage (South 3) | (40, 125) | 18 × 22 | Building | South row, facing North towards Town Square |
-| Brook Cottage (Hamlet 1) | (−150, 110) | 22 × 18 | Building | South-west hamlet, facing East |
-| Fern Cottage (Hamlet 2) | (−120, 160) | 22 × 18 | Building | South-west hamlet, facing East |
-| Hamlet General Store | (−80, 150) | 26 × 22 | Building | South-west hamlet, facing West |
-| Farm Barn | (0, −75) | 28 × 36 | Building | North farm, big red barn |
-| Farm Windmill | (45, −75) | 16 × 16 | Structure | North farm, octagonal tower + sails |
-| Delivery Van | (4, −18) | 8 × 16 | Structure | Town square vehicle |
-| Farm Wagon | (−18, 16) | 8 × 12 | Structure | Town square vehicle |
-| Pilot Cottage (Kit) | (−195, −120) | 18 × 22 | Model / Kit | North-west pad edge, modular Blender pilot cottage |
+| Part | Position | Notes |
+|---|---|---|
+| Wall | centre lines x -75 to 112, z -34 to 108, 3 thick | 14 high with merlons. Each stretch is its own structure. |
+| Corner towers | the four corners | 9 x 9. The north-west one is 14 high (balloon field), the others about 27. |
+| East Gate | (112, 0) | 16 wide, 20 clear, towers 26. To the castle road. |
+| North, South and River Gates | (17, -34), (20, 108), (-75, 22) | 10 wide, 12 clear. To the station and farm, South Green station, the dock. |
+| Square | x -25 to 25, z -29 to 24 | Well, lanterns, stalls, cart. The leaderboard stands at (-10, -27). |
+| Church | x -69 to -27, z -27 to -5 | 42 x 22, tower at the east end on the square, about 58 high. |
+| Shops | blacksmith (35, -8), general store (35, 8), tavern (-16, 26), bakery (4, 26) | On the High Street and the square's south side. |
+| Houses | 35, in terraces | 13 to 16 wide, two or three storeys, jettied, turned a few degrees. |
+| Lanes | High Street (z 0, engines 12 x 19 fit), River Lane, Smithy Row (z about 50), Sheep Street (z about 80), South Street (x about 20) | Ground-level clear width 9 or more; 16 on the High Street. |
 
-Also on the pad: a farm yard (paddock east of the barn at x 22 to 33, z −92 to −63, troughs, hay, woodpiles), bushes behind
-and beside every cottage (players and engines pass through them), and four capped lanterns on the plaza at (±10, 27) and
-(±18, −24). Door paths were checked against lamps, carts and vehicles by computation.
+Files: `VillageGenerator.luau` builds, in order, the square, houses and shops (`TownHouse.luau`), church
+(`Church.luau`), wall (`Walls.luau`), small details (`Details.luau`), outer cottages (`Houses.luau`, `Garden.luau`),
+farm (`Farm.luau`) and woods (`Scenery.luau`). Floors, foundations and the square are never destructible.
+
+Part counts (offline run): 7,730 in the village folder (3,616 before the town). A house is 112 to 170 parts.
+
+`py -3 tools/town_check.py` runs the generators outside Roblox (needs a Luau command line interpreter in `LUAU` or on
+PATH, shapely and Pillow), checks overlaps, lane and gate widths, doors, coverage, support and part counts, and draws
+`build/town-plan.png`.
+
+## Outside the wall
+
+| Name | Centre (x, z) | Notes |
+|---|---|---|
+| Farm Barn and yard | (0, -75) | North of the town |
+| Farm Windmill | (45, -75) | |
+| Brook Cottage, Fern Cottage | (-150, 110), (-120, 160) | South-west hamlet |
+| Meadow Cottage | (-45, 140) | South of the wall, facing it |
+| Pilot Cottage (Kit) | (-195, -120) | Modular Blender pilot cottage; `VillageGenerator` does not spawn it at present |
 
 ### Structure Regeneration Rule (Destruction Engine v2)
 
@@ -150,4 +154,4 @@ Structures remain broken until at least 60% (`Constants.Destruction.RegenThresho
 The pilot cottage at (−195, 0, −120) tests the external modeling pipeline for building kits:
 1. `tools/blender/build_cottage_kit.py` generates the cottage kit in Blender with destructible pieces (`D_`) and solid walkable surfaces (`S_`), exporting to `build/kits/cottage_tudor.fbx` with FBX Unit Scale.
 2. The model is imported into Roblox Studio and saved as `src/templates/cottage_tudor.rbxm` (synced to `ReplicatedStorage.Templates` via Rojo).
-3. At server startup, `VillageGenerator.luau` calls `KitLoader.Spawn("cottage_tudor", ...)` which clones the model, registers `D_` parts to `DestructionEngine` (health 60, reward 10), and keeps `S_` floor and foundation pieces solid and non-destructible.
+3. `KitLoader.Spawn("cottage_tudor", ...)` (not called by `VillageGenerator` at present) clones the model, registers `D_` parts to `DestructionEngine` (health 60, reward 10), and keeps `S_` floor and foundation pieces solid and non-destructible.

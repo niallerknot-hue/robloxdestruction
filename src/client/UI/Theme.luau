@@ -36,6 +36,7 @@ export type CardSpec = {
 	Rows: { { ButtonSpec } }?, -- full width rows of buttons under the text, for cards with many choices
 	Progress: number?,
 	Compact: boolean,
+	TextHeight: number?, -- for cards with more to say than three lines
 }
 
 function Theme.formatNumber(n: number): string
@@ -135,7 +136,7 @@ end
 function Theme.card(parent: Instance, spec: CardSpec): Frame
 	local buttons: { ButtonSpec } = spec.Buttons or {}
 	local below = spec.Compact and #buttons > 0
-	local textHeight = 82
+	local textHeight = spec.TextHeight or 82
 	local height = textHeight
 	if spec.Progress then
 		height += 14

@@ -3,6 +3,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
+local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 
 -- 1. Create and setup Remote Instances in ReplicatedStorage
 local function ensureRemoteEvent(name: string): RemoteEvent
@@ -27,7 +28,11 @@ local function ensureRemoteFunction(name: string): RemoteFunction
 	return newFunc
 end
 
-ensureRemoteEvent(Constants.Remotes.RequestAttack)
+ensureRemoteEvent(Constants.Remotes.WeaponAction)
+ensureRemoteEvent(Constants.Remotes.WeaponEffect)
+ensureRemoteEvent(Constants.Remotes.WeaponStatus)
+ensureRemoteEvent(Constants.Remotes.CrewChanged)
+ensureRemoteEvent(Constants.Remotes.SetCrewResting)
 ensureRemoteEvent(Constants.Remotes.DamageDealt)
 ensureRemoteEvent(Constants.Remotes.CurrencyChanged)
 ensureRemoteEvent(Constants.Remotes.EquipItem)
@@ -67,6 +72,8 @@ local RailService = require(script.RailService)
 local BalloonService = require(script.BalloonService)
 local VehicleGunService = require(script.VehicleGunService)
 local BalloonWeaponService = require(script.BalloonWeaponService)
+local WeaponService = require(script.WeaponService)
+local WorkerService = require(script.WorkerService)
 local TerrainGenerator = require(script.TerrainGenerator)
 local VillageGenerator = require(script.VillageGenerator)
 local World = require(script.World)
@@ -79,6 +86,8 @@ EconomyManager.Init()
 DestructionEngine.Init()
 ShopServer.Init()
 ProgressionService.Init()
+WeaponService.Init()
+WorkerService.Init()
 SiegeService.Init()
 VehicleGunService.Init()
 BalloonWeaponService.Init()
@@ -122,24 +131,7 @@ runStep("Spawn", function()
 	spawnPoint.Parent = workspace
 end)
 
-local function hasWeaponInBackpack(player: Player): boolean
-	local currentBackpack = player:FindFirstChild("Backpack")
-	if not currentBackpack or currentBackpack.Parent ~= player then
-		return false
-	end
-	for _, child in currentBackpack:GetChildren() do
-		if
-			child:IsA("Tool")
-			and child:GetAttribute("IsDestructionWeapon") == true
-			and child.Parent == currentBackpack
-		then
-			return true
-		end
-	end
-	return false
-end
-
--- 4. Equip players with starting weapons when they spawn
+-- 4. Equip players with their weapons when they spawn
 local function equipPlayer(player: Player)
 	local char = player.Character
 	if not char or not char:IsDescendantOf(workspace) then
@@ -152,20 +144,19 @@ local function equipPlayer(player: Player)
 		return
 	end
 
-	local playerData = EconomyManager.GetPlayerData(player)
-	local equippedWeapon = if playerData then playerData.EquippedWeapon else "sledgehammer"
-	ShopServer.GivePlayerWeaponTool(player, equippedWeapon)
-
-	if not hasWeaponInBackpack(player) then
+	ShopServer.GiveWeapons(player)
+	if not ShopServer.FindWeapon(player, WeaponData.StarterId) then
 		task.wait()
 		if player:IsDescendantOf(Players) and char:IsDescendantOf(workspace) then
-			ShopServer.GivePlayerWeaponTool(player, equippedWeapon)
-			if not hasWeaponInBackpack(player) then
+			ShopServer.GiveWeapons(player)
+			if not ShopServer.FindWeapon(player, WeaponData.StarterId) then
 				warn(string.format("[Server] Weapon missing for %s (%d) after retry", player.Name, player.UserId))
 			end
 		end
 	end
+	ShopServer.ReadyStarter(player)
 
+	local playerData = EconomyManager.GetPlayerData(player)
 	if playerData and playerData.EquippedAura ~= "none" then
 		ShopServer.ApplyAura(player, playerData.EquippedAura)
 	end
@@ -201,13 +192,14 @@ local function onCharacterSpawned(player: Player, character: Model)
 			if (os.clock() - startTime) >= 15 then
 				warn(
 					string.format(
-						"[Server] Timeout waiting for data to load for %s (%d). Giving default sledgehammer.",
+						"[Server] Timeout waiting for data to load for %s (%d). Giving the starter weapon.",
 						player.Name,
 						player.UserId
 					)
 				)
 				if player:IsDescendantOf(Players) and character:IsDescendantOf(workspace) then
-					ShopServer.GivePlayerWeaponTool(player, "sledgehammer")
+					ShopServer.GiveWeapons(player)
+					ShopServer.ReadyStarter(player)
 				end
 				return
 			end
@@ -222,7 +214,7 @@ local function onCharacterSpawned(player: Player, character: Model)
 	end)
 end
 
--- C2: When a profile finishes loading, if the player's character is already in the world, give the saved weapon and aura
+-- C2: When a profile finishes loading, if the player's character is already in the world, give the saved weapons and aura
 EconomyManager.ProfileLoaded:Connect(function(player: Player)
 	if player.Character and player.Character:IsDescendantOf(workspace) then
 		equipPlayer(player)

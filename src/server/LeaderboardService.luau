@@ -7,7 +7,7 @@ local EconomyManager = require(script.Parent.EconomyManager)
 
 local LeaderboardService = {}
 
-local STORE_NAME = "DestructionTopDestroyed_v1"
+local STORE_NAME = "DestructionTopDestroyed_v2"
 local BOARD_POSITION = Vector3.new(-10, 0, -27)
 local REFRESH_SECONDS = 120
 local ENTRY_COUNT = 10

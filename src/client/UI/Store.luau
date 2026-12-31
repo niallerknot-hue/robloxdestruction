@@ -1,5 +1,5 @@
 --!strict
--- The armoury: weapons, skins, auras, siege rentals and vehicle upgrades for dollars, and dollars for Robux.
+-- The armoury: weapons, the wrecking crew, skins, auras, siege rentals and vehicle upgrades for dollars, and dollars for Robux.
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -10,6 +10,7 @@ local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
 local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
+local WorkerData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WorkerData"))
 local SiegeState = require(script.Parent.Parent.SiegeState)
 local Panel = require(script.Parent.Panel)
 local State = require(script.Parent.State)
@@ -18,6 +19,7 @@ local Toasts = require(script.Parent.Toasts)
 
 local TABS = {
 	{ Id = "Weapon", Label = "Weapons" },
+	{ Id = "Crew", Label = "Crew" },
 	{ Id = "Skin", Label = "Skins" },
 	{ Id = "Aura", Label = "Auras" },
 	{ Id = "Siege", Label = "Siege" },
@@ -26,6 +28,25 @@ local TABS = {
 }
 
 local ROBUX_GREEN = Color3.fromRGB(32, 110, 80)
+local TAB_HEIGHT = 44
+local TABS_PER_ROW = 4 -- on narrow screens, where all seven won't fit across
+-- Room for the level and what the next one changes
+local WEAPON_TEXT_HEIGHT = 112
+
+-- What a weapon level can change, in the order the cards list it
+local STATS = {
+	{ Field = "Damage", Label = "damage", Unit = "" },
+	{ Field = "SlamDamage", Label = "slam", Unit = "" },
+	{ Field = "Radius", Label = "blast", Unit = "" },
+	{ Field = "SlamLength", Label = "crack", Unit = "" },
+	{ Field = "Count", Label = "barrels", Unit = "" },
+	{ Field = "Length", Label = "fire", Unit = "" },
+	{ Field = "Range", Label = "range", Unit = "" },
+	{ Field = "Cooldown", Label = "cooldown", Unit = "s" },
+	{ Field = "SlamCooldown", Label = "slam wait", Unit = "s" },
+	{ Field = "StrainSeconds", Label = "strain", Unit = "s" },
+	{ Field = "Recharge", Label = "refill", Unit = "s" },
+}
 
 type Item = {
 	Id: string,
@@ -39,6 +60,7 @@ local Store = {}
 
 local panel: Panel.Panel
 local list: ScrollingFrame
+local holder: Frame -- the list's frame, below the tabs
 local activeTab = "Weapon"
 local tabButtons: { [string]: TextButton } = {}
 local buying = false
@@ -57,31 +79,15 @@ end
 
 local function itemsFor(category: string): { Item }
 	local items: { Item } = {}
-	if category == "Weapon" then
-		for _, weapon in WeaponData do
-			table.insert(items, {
-				Id = weapon.Id,
-				Name = weapon.Name,
-				Description = string.format(
-					"Damage %s, blast %s studs. %s",
-					Theme.formatNumber(weapon.Damage),
-					tostring(weapon.Radius),
-					weapon.Description
-				),
-				PriceDollars = weapon.PriceDollars,
-			})
-		end
-	else
-		local source: { [string]: any } = if category == "Skin" then ShopData.Skins else ShopData.Auras
-		for _, info in source do
-			table.insert(items, {
-				Id = info.Id,
-				Name = info.Name,
-				Description = info.Description,
-				PriceDollars = info.PriceDollars,
-				Color = info.Color,
-			})
-		end
+	local source: { [string]: any } = if category == "Skin" then ShopData.Skins else ShopData.Auras
+	for _, info in source do
+		table.insert(items, {
+			Id = info.Id,
+			Name = info.Name,
+			Description = info.Description,
+			PriceDollars = info.PriceDollars,
+			Color = info.Color,
+		})
 	end
 	sortByPrice(items)
 	return items
@@ -95,9 +101,7 @@ local function ownership(category: string, item: Item): (boolean, boolean)
 	end
 	local owned: { [string]: boolean }?
 	local equipped: string
-	if category == "Weapon" then
-		owned, equipped = data.OwnedWeapons, data.EquippedWeapon
-	elseif category == "Skin" then
+	if category == "Skin" then
 		owned, equipped = data.OwnedSkins, data.EquippedSkin
 	else
 		owned, equipped = data.OwnedAuras, data.EquippedAura
@@ -158,6 +162,170 @@ local function itemButtons(category: string, item: Item): { Theme.ButtonSpec }
 			end,
 		},
 	}
+end
+
+local function priceButton(label: string?, price: number, onClick: () -> ()): Theme.ButtonSpec
+	local text = "$" .. Theme.formatNumber(price)
+	return {
+		Text = if label then label .. "\n" .. text else text,
+		Color = if State.Dollars >= price then Theme.Green else Theme.Grey,
+		OnClick = onClick,
+	}
+end
+
+local function formatStat(value: number): string
+	return if value % 1 == 0 then Theme.formatNumber(value) else tostring(value)
+end
+
+-- "damage 70 to 100, crack 30 to 36"
+local function levelChanges(now: Types.WeaponLevel, after: Types.WeaponLevel): string
+	local changes: { string } = {}
+	for _, stat in STATS do
+		local from: number? = (now :: any)[stat.Field]
+		local to: number? = (after :: any)[stat.Field]
+		if from and to and from ~= to then
+			local text = string.format("%s %s to %s%s", stat.Label, formatStat(from), formatStat(to), stat.Unit)
+			table.insert(changes, text)
+		end
+	end
+	return table.concat(changes, ", ")
+end
+
+local function weaponCard(weaponId: string): Frame
+	local weapon = WeaponData.Weapons[weaponId]
+	local data = State.Data
+	local owned = weaponId == WeaponData.StarterId or (data ~= nil and data.OwnedWeapons[weaponId] == true)
+	local level = WeaponData.GetLevel(data and data.WeaponLevels, weaponId)
+
+	local description: string
+	local button: Theme.ButtonSpec
+	if not owned then
+		local first = weapon.Levels[1]
+		description = string.format(
+			"%s Damage %s, blast %s studs.",
+			weapon.Description,
+			formatStat(first.Damage),
+			formatStat(first.Radius)
+		)
+		button = priceButton(nil, weapon.PriceDollars, function()
+			buy("Weapon", weaponId)
+		end)
+	elseif level >= WeaponData.MaxLevel then
+		description = string.format("Level %d of %d. %s", level, WeaponData.MaxLevel, weapon.Description)
+		button = { Text = "Max level", Color = Theme.Grey, Disabled = true }
+	else
+		local changes = levelChanges(weapon.Levels[level], weapon.Levels[level + 1])
+		description = string.format("Level %d of %d. Next: %s.", level, WeaponData.MaxLevel, changes)
+		button = priceButton("Upgrade", WeaponData.GetUpgradePrice(weaponId, level + 1), function()
+			buy("WeaponUpgrade", WeaponData.UpgradeItemId(weaponId, level + 1))
+		end)
+	end
+
+	return Theme.card(list, {
+		Key = weaponId,
+		Title = weapon.Name,
+		Description = description,
+		TextHeight = WEAPON_TEXT_HEIGHT,
+		Compact = panel.IsCompact(),
+		Buttons = { button },
+	})
+end
+
+local function populateWeapons()
+	for index, weaponId in WeaponData.Order do
+		weaponCard(weaponId).LayoutOrder = index
+	end
+end
+
+local function setResting(resting: boolean)
+	local remote = ReplicatedStorage:FindFirstChild(Constants.Remotes.SetCrewResting)
+	if remote and remote:IsA("RemoteEvent") then
+		remote:FireServer(resting)
+	end
+end
+
+-- The one button that stops and starts the whole crew
+local function restCard(): Frame
+	local data = State.Data
+	local hired = 0
+	for _, workerId in WorkerData.Order do
+		if WorkerData.GetLevel(data and data.Crew, workerId) > 0 then
+			hired += 1
+		end
+	end
+	local resting = data ~= nil and data.CrewResting
+	local description = "Hire helpers to chip away at the village and earn you dollars."
+	if hired > 0 then
+		description = if resting
+			then "Your crew is resting and following you about."
+			else "Your crew is at work, earning you dollars."
+	end
+	return Theme.card(list, {
+		Key = "rest",
+		Title = string.format("Your Crew: %d of %d hired", hired, #WorkerData.Order),
+		Description = description,
+		Compact = panel.IsCompact(),
+		Buttons = {
+			{
+				Text = if resting then "Back to work" else "Rest",
+				Color = if hired > 0 then Theme.Blue else Theme.Grey,
+				Disabled = hired == 0,
+				OnClick = function()
+					setResting(not resting)
+				end,
+			},
+		},
+	})
+end
+
+local function workerCard(workerId: string): Frame
+	local worker = WorkerData.Workers[workerId]
+	local data = State.Data
+	local level = WorkerData.GetLevel(data and data.Crew, workerId)
+
+	local damage: string
+	if level == 0 then
+		damage = string.format("Damage %s when hired.", formatStat(WorkerData.GetDamage(workerId, 1)))
+	else
+		damage = string.format(
+			"Level %d of %d. Damage %s",
+			level,
+			WorkerData.MaxLevel,
+			formatStat(WorkerData.GetDamage(workerId, level))
+		)
+		damage ..= if level < WorkerData.MaxLevel
+			then string.format(
+				" now, %s next, and %d%% more pay.",
+				formatStat(WorkerData.GetDamage(workerId, level + 1)),
+				math.floor((WorkerData.PayGrowth - 1) * 100 + 0.5)
+			)
+			else "."
+	end
+
+	local button: Theme.ButtonSpec
+	if level >= WorkerData.MaxLevel then
+		button = { Text = "Max level", Color = Theme.Grey, Disabled = true }
+	else
+		local label = if level == 0 then "Hire" else "Upgrade"
+		button = priceButton(label, WorkerData.GetPrice(workerId, level + 1), function()
+			buy("Worker", WorkerData.ItemId(workerId, level + 1))
+		end)
+	end
+
+	return Theme.card(list, {
+		Key = workerId,
+		Title = worker.Name,
+		Description = damage .. " " .. worker.Description,
+		Compact = panel.IsCompact(),
+		Buttons = { button },
+	})
+end
+
+local function populateCrew()
+	restCard().LayoutOrder = 0
+	for index, workerId in WorkerData.Order do
+		workerCard(workerId).LayoutOrder = index
+	end
 end
 
 local function sortedEngines(): { Types.SiegeEngineInfo }
@@ -292,7 +460,22 @@ local function populateVehicles()
 	end
 end
 
+-- One row of tabs where they fit, two on phones held upright
+local function layoutTabs()
+	local perRow = if panel.IsCompact() then TABS_PER_ROW else #TABS
+	for index, tab in TABS do
+		local button = tabButtons[tab.Id]
+		local column, row = (index - 1) % perRow, (index - 1) // perRow
+		button.Position = UDim2.new(column / perRow, 2, 0, row * (TAB_HEIGHT + 4))
+		button.Size = UDim2.new(1 / perRow, -4, 0, TAB_HEIGHT)
+	end
+	local height = math.ceil(#TABS / perRow) * (TAB_HEIGHT + 4) + 4
+	holder.Position = UDim2.fromOffset(0, height)
+	holder.Size = UDim2.new(1, 0, 1, -height)
+end
+
 local function populate()
+	layoutTabs()
 	local scroll = list.CanvasPosition
 	local restoreSelection = Panel.clear(list)
 	for id, button in tabButtons do
@@ -300,7 +483,11 @@ local function populate()
 	end
 
 	table.clear(siegeLabels)
-	if activeTab == "Siege" then
+	if activeTab == "Weapon" then
+		populateWeapons()
+	elseif activeTab == "Crew" then
+		populateCrew()
+	elseif activeTab == "Siege" then
 		populateSiege()
 	elseif activeTab == "Vehicles" then
 		populateVehicles()
@@ -379,7 +566,7 @@ function Store.Init()
 	panel = Panel.new("Village Armoury")
 	panel.OnRefresh = populate
 
-	for index, tab in TABS do
+	for _, tab in TABS do
 		local button = Theme.button(panel.Body, {
 			Text = tab.Label,
 			Color = Theme.OakDark,
@@ -389,15 +576,11 @@ function Store.Init()
 				populate()
 			end,
 		})
-		button.Position = UDim2.new((index - 1) / #TABS, 2, 0, 0)
-		button.Size = UDim2.new(1 / #TABS, -4, 0, 44)
 		tabButtons[tab.Id] = button
 	end
 
-	local holder = Instance.new("Frame")
+	holder = Instance.new("Frame")
 	holder.BackgroundTransparency = 1
-	holder.Position = UDim2.fromOffset(0, 52)
-	holder.Size = UDim2.new(1, 0, 1, -52)
 	holder.Parent = panel.Body
 	list = Panel.list(holder)
 

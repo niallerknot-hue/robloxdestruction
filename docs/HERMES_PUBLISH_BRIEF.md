@@ -7,6 +7,10 @@ Read first: your skill `roblox-creator-assets` (`references/experience-setup-and
 archived `roblox-release-readiness` skill. Written 2026-12-28. Where Roblox's pages differ from this brief, follow the
 page and say so in your report.
 
+> **Out of date, do not publish from this brief yet.** Task 027 replaced the weapons, the village and the prices, and
+> added a hireable crew. The images in `marketing/`, the store text and the live test steps need redoing first. See
+> `reports/027-medieval-rework.md`.
+
 ## 1. Facts already checked: don't work these out again
 
 | Item | Value |

@@ -21,6 +21,11 @@ local FAR_ROLLOFF: { [string]: NumberRange } = {
 	BalloonExplode = NumberRange.new(150, 3000),
 	BalloonExplodeBoom = NumberRange.new(150, 3000),
 	BalloonExplodeTear = NumberRange.new(150, 3000),
+	HornCall = NumberRange.new(120, 1500),
+	HornFanfare = NumberRange.new(120, 1500),
+	DragonGrowl = NumberRange.new(90, 1200),
+	DragonRoar = NumberRange.new(90, 1200),
+	DragonWing = NumberRange.new(50, 600),
 }
 
 export type PlayOptions = {

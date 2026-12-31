@@ -7,6 +7,8 @@ local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
 local ShopData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ShopData"))
 local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
+local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
+local WorkerData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WorkerData"))
 local EconomyManager = require(script.Parent.EconomyManager)
 local WeaponModels = require(script.Parent.WeaponModels)
 
@@ -158,35 +160,83 @@ local function buyVehicleUpgrade(player: Player, itemId: string): { Success: boo
 	return { Success = true, Message = string.format("%s %s upgraded to level %d!", name, upgrade.Name, level) }
 end
 
-function ShopServer.ProcessPurchase(
-	player: Player,
-	category: string,
-	itemId: string
-): { Success: boolean, Message: string }
+type Result = { Success: boolean, Message: string }
+
+-- The answer for an EconomyManager status that isn't "ok"
+local function refusal(status: string, price: number): Result
+	if status == "owned" then
+		return { Success = false, Message = "You already have that." }
+	elseif status == "order" then
+		return { Success = false, Message = "Buy the level before it first." }
+	elseif status == "dollars" then
+		return { Success = false, Message = string.format("Insufficient Dollars ($%d needed).", price) }
+	end
+	return { Success = false, Message = "Player data not loaded." }
+end
+
+local function buyWeapon(player: Player, data: Types.PlayerData, weaponId: string): Result
+	local weapon = rawget(WeaponData.Weapons, weaponId)
+	if not weapon then
+		return { Success = false, Message = "Weapon does not exist." }
+	end
+	if data.OwnedWeapons[weaponId] then
+		return { Success = false, Message = "Weapon already owned." }
+	end
+	-- Nothing below yields, so the dollars and the weapon go together
+	if not EconomyManager.SpendDollars(player, weapon.PriceDollars) then
+		return refusal("dollars", weapon.PriceDollars)
+	end
+	EconomyManager.UnlockWeapon(player, weaponId)
+	ShopServer.GiveWeapons(player)
+	return { Success = true, Message = "Successfully purchased " .. weapon.Name .. "!" }
+end
+
+local function buyWeaponUpgrade(player: Player, itemId: string): Result
+	local weaponId, digits = string.match(itemId, "^([%a_]+)%.(%d)$")
+	local weapon = if weaponId then rawget(WeaponData.Weapons, weaponId) else nil
+	local level = tonumber(digits)
+	if not weaponId or not weapon or not level or level < 2 or level > WeaponData.MaxLevel then
+		return { Success = false, Message = "That upgrade does not exist." }
+	end
+	local price = WeaponData.GetUpgradePrice(weaponId, level)
+	local status = EconomyManager.BuyWeaponUpgrade(player, weaponId, level, price)
+	if status ~= "ok" then
+		return refusal(status, price)
+	end
+	ShopServer.GiveWeapons(player)
+	return { Success = true, Message = string.format("%s upgraded to level %d!", weapon.Name, level) }
+end
+
+local function buyWorker(player: Player, itemId: string): Result
+	local workerId, digits = string.match(itemId, "^([%a_]+)%.(%d)$")
+	local worker = if workerId then rawget(WorkerData.Workers, workerId) else nil
+	local level = tonumber(digits)
+	if not workerId or not worker or not level or level < 1 or level > WorkerData.MaxLevel then
+		return { Success = false, Message = "That worker does not exist." }
+	end
+	local price = WorkerData.GetPrice(workerId, level)
+	local status = EconomyManager.BuyWorker(player, workerId, level, price)
+	if status ~= "ok" then
+		return refusal(status, price)
+	end
+	if level == 1 then
+		return { Success = true, Message = string.format("%s hired!", worker.Name) }
+	end
+	return { Success = true, Message = string.format("%s upgraded to level %d!", worker.Name, level) }
+end
+
+function ShopServer.ProcessPurchase(player: Player, category: string, itemId: string): Result
 	local playerData = EconomyManager.GetPlayerData(player)
 	if not playerData then
 		return { Success = false, Message = "Player data not loaded." }
 	end
 
 	if category == "Weapon" then
-		local weapon = WeaponData[itemId]
-		if not weapon then
-			return { Success = false, Message = "Weapon does not exist." }
-		end
-		if playerData.OwnedWeapons[itemId] then
-			return { Success = false, Message = "Weapon already owned." }
-		end
-		if not EconomyManager.SpendDollars(player, weapon.PriceDollars) then
-			return {
-				Success = false,
-				Message = "Insufficient Dollars ($" .. tostring(weapon.PriceDollars) .. " needed).",
-			}
-		end
-
-		EconomyManager.UnlockWeapon(player, itemId)
-		EconomyManager.EquipWeapon(player, itemId)
-		ShopServer.GivePlayerWeaponTool(player, itemId)
-		return { Success = true, Message = "Successfully purchased " .. weapon.Name .. "!" }
+		return buyWeapon(player, playerData, itemId)
+	elseif category == "WeaponUpgrade" then
+		return buyWeaponUpgrade(player, itemId)
+	elseif category == "Worker" then
+		return buyWorker(player, itemId)
 	elseif category == "Skin" then
 		local skin = ShopData.Skins[itemId]
 		if not skin then
@@ -196,13 +246,12 @@ function ShopServer.ProcessPurchase(
 			return { Success = false, Message = "Skin already owned." }
 		end
 		if not EconomyManager.SpendDollars(player, skin.PriceDollars) then
-			return { Success = false, Message = "Insufficient Dollars ($" .. tostring(skin.PriceDollars) .. " needed)." }
+			return refusal("dollars", skin.PriceDollars)
 		end
 
 		EconomyManager.UnlockSkin(player, itemId)
 		EconomyManager.EquipSkin(player, itemId)
-		-- B6: Call ShopServer.GivePlayerWeaponTool with the equipped weapon
-		ShopServer.GivePlayerWeaponTool(player, playerData.EquippedWeapon)
+		ShopServer.GiveWeapons(player)
 		return { Success = true, Message = "Successfully purchased " .. skin.Name .. " skin!" }
 	elseif category == "Aura" then
 		local aura = ShopData.Auras[itemId]
@@ -213,7 +262,7 @@ function ShopServer.ProcessPurchase(
 			return { Success = false, Message = "Aura already owned." }
 		end
 		if not EconomyManager.SpendDollars(player, aura.PriceDollars) then
-			return { Success = false, Message = "Insufficient Dollars ($" .. tostring(aura.PriceDollars) .. " needed)." }
+			return refusal("dollars", aura.PriceDollars)
 		end
 
 		EconomyManager.UnlockAura(player, itemId)
@@ -233,13 +282,9 @@ function ShopServer.ProcessEquip(player: Player, category: string, itemId: strin
 		return
 	end
 
-	if category == "Weapon" and playerData.OwnedWeapons[itemId] then
-		EconomyManager.EquipWeapon(player, itemId)
-		ShopServer.GivePlayerWeaponTool(player, itemId)
-	elseif category == "Skin" and playerData.OwnedSkins[itemId] then
+	if category == "Skin" and playerData.OwnedSkins[itemId] then
 		EconomyManager.EquipSkin(player, itemId)
-		-- Re-equip current tool to apply new skin
-		ShopServer.GivePlayerWeaponTool(player, playerData.EquippedWeapon)
+		ShopServer.GiveWeapons(player)
 	elseif category == "Aura" and playerData.OwnedAuras[itemId] then
 		EconomyManager.EquipAura(player, itemId)
 		ShopServer.ApplyAura(player, itemId)
@@ -266,11 +311,6 @@ end
 function ShopServer.SyncGamePasses(player: Player)
 	task.spawn(function()
 		local passItems = {}
-		for weaponId, weapon in WeaponData do
-			if weapon.GamePassId then
-				table.insert(passItems, { Category = "Weapon", Id = weaponId, PassId = weapon.GamePassId })
-			end
-		end
 		for skinId, skin in ShopData.Skins do
 			if skin.GamePassId then
 				table.insert(passItems, { Category = "Skin", Id = skinId, PassId = skin.GamePassId })
@@ -290,9 +330,7 @@ function ShopServer.SyncGamePasses(player: Player)
 			local playerData = EconomyManager.GetPlayerData(player)
 			local alreadyOwned = false
 			if playerData then
-				if item.Category == "Weapon" then
-					alreadyOwned = playerData.OwnedWeapons[item.Id] == true
-				elseif item.Category == "Skin" then
+				if item.Category == "Skin" then
 					alreadyOwned = playerData.OwnedSkins[item.Id] == true
 				elseif item.Category == "Aura" then
 					alreadyOwned = playerData.OwnedAuras[item.Id] == true
@@ -339,9 +377,7 @@ function ShopServer.SyncGamePasses(player: Player)
 					if not player:IsDescendantOf(Players) then
 						return
 					end
-					if item.Category == "Weapon" then
-						EconomyManager.UnlockWeapon(player, item.Id)
-					elseif item.Category == "Skin" then
+					if item.Category == "Skin" then
 						EconomyManager.UnlockSkin(player, item.Id)
 					elseif item.Category == "Aura" then
 						EconomyManager.UnlockAura(player, item.Id)
@@ -352,57 +388,129 @@ function ShopServer.SyncGamePasses(player: Player)
 	end)
 end
 
-function ShopServer.GivePlayerWeaponTool(player: Player, weaponId: string)
-	local char = player.Character
+-- The player's tool for a weapon, in their hand or their backpack
+function ShopServer.FindWeapon(player: Player, weaponId: string): Tool?
+	local character: Instance? = player.Character
+	local backpack = player:FindFirstChild("Backpack")
+	-- Either may be missing, which would end an array early, so they are named
+	for _, container in { Hand = character, Pack = backpack } :: { [string]: Instance } do
+		for _, item in container:GetChildren() do
+			if item:IsA("Tool") and item:GetAttribute("WeaponId") == weaponId then
+				return item
+			end
+		end
+	end
+	return nil
+end
+
+-- Gives an existing tool the look of a freshly built one, so a held weapon never leaves the hand
+local function restyle(tool: Tool, built: Tool)
+	local handle = tool:FindFirstChild("Handle")
+	local newHandle = built:FindFirstChild("Handle")
+	if not handle or not handle:IsA("BasePart") or not newHandle or not newHandle:IsA("BasePart") then
+		return
+	end
+	for _, child in tool:GetChildren() do
+		if child ~= handle then
+			child:Destroy()
+		end
+	end
+	handle:ClearAllChildren()
+	handle.Size = newHandle.Size
+	handle.Color = newHandle.Color
+	handle.Material = newHandle.Material
+	handle.Transparency = newHandle.Transparency
+	tool.Grip = built.Grip
+	for name, value in built:GetAttributes() do
+		tool:SetAttribute(name, value)
+	end
+
+	-- Moved first, so welds that keep relative positions join them where they belong
+	local shift = handle.CFrame * newHandle.CFrame:Inverse()
+	for _, item in built:GetDescendants() do
+		if item:IsA("BasePart") and item ~= newHandle then
+			item.CFrame = shift * item.CFrame
+		end
+	end
+	for _, item in built:GetDescendants() do
+		if item:IsA("WeldConstraint") or item:IsA("JointInstance") then
+			local joint = item :: any
+			if joint.Part0 == newHandle then
+				joint.Part0 = handle
+			end
+			if joint.Part1 == newHandle then
+				joint.Part1 = handle
+			end
+		end
+	end
+	for _, child in newHandle:GetChildren() do
+		child.Parent = handle
+	end
+	for _, child in built:GetChildren() do
+		if child ~= newHandle then
+			child.Parent = tool
+		end
+	end
+end
+
+-- Puts every owned weapon in the hotbar, in WeaponData.Order, and brings the ones already there up to date
+function ShopServer.GiveWeapons(player: Player)
 	local backpack = player:FindFirstChild("Backpack")
 	if not backpack then
 		return
 	end
+	-- Without data, only the starter
+	local data = EconomyManager.GetPlayerData(player)
+	local skinId = if data then data.EquippedSkin else "default"
+	local skin = ShopData.Skins[skinId] or ShopData.Skins.default
 
-	local weapon = WeaponData[weaponId] or WeaponData["sledgehammer"]
-	local playerData = EconomyManager.GetPlayerData(player)
-	local skinId = if playerData then playerData.EquippedSkin else "default"
-	local skin = ShopData.Skins[skinId] or ShopData.Skins["default"]
+	for _, weaponId in WeaponData.Order do
+		local owned = weaponId == WeaponData.StarterId or (data ~= nil and data.OwnedWeapons[weaponId] == true)
+		if not owned then
+			continue
+		end
+		local weapon = WeaponData.Weapons[weaponId]
+		local level = WeaponData.GetLevel(if data then data.WeaponLevels else nil, weaponId)
+		local tool = ShopServer.FindWeapon(player, weaponId)
+		if tool and tool:GetAttribute("Level") == level and tool:GetAttribute("SkinId") == skin.Id then
+			continue
+		end
 
-	-- Remove existing weapons from backpack & character, noting whether one was in hand
-	local wasHeld = false
-	for _, item in backpack:GetChildren() do
-		if item:IsA("Tool") and item:GetAttribute("IsDestructionWeapon") then
-			wasHeld = wasHeld or item:GetAttribute("EquipPending") == true
-			item:Destroy()
+		local built = WeaponModels.Build(weapon, skin, level)
+		if tool then
+			restyle(tool, built)
+			built:Destroy()
+		else
+			tool = built
+			built.Name = weapon.Name
+			built.CanBeDropped = false
+			built:SetAttribute("IsDestructionWeapon", true)
+			built:SetAttribute("WeaponId", weapon.Id)
+			built:SetAttribute("AimMode", weapon.AimMode)
+		end
+		local current = tool :: Tool
+		current:SetAttribute("SkinId", skin.Id)
+		current:SetAttribute("Level", level)
+		if current == built then
+			current.Parent = backpack
 		end
 	end
-	if char then
-		for _, item in char:GetChildren() do
-			if item:IsA("Tool") and item:GetAttribute("IsDestructionWeapon") then
-				wasHeld = true
-				item:Destroy()
-			end
+end
+
+-- Puts the starter weapon in an empty-handed player's hand
+function ShopServer.ReadyStarter(player: Player)
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not character or not humanoid then
+		return
+	end
+	-- Deferred, so the backpack has the tool before it moves
+	task.defer(function()
+		local tool = ShopServer.FindWeapon(player, WeaponData.StarterId)
+		if tool and humanoid.Health > 0 and not humanoid.Sit and not character:FindFirstChildOfClass("Tool") then
+			humanoid:EquipTool(tool)
 		end
-	end
-
-	local tool = WeaponModels.Build(weapon, skin)
-	tool.Name = weapon.Name
-	tool.CanBeDropped = false
-	tool:SetAttribute("IsDestructionWeapon", true)
-	tool:SetAttribute("WeaponId", weapon.Id)
-	tool:SetAttribute("Damage", weapon.Damage)
-	tool:SetAttribute("Radius", weapon.Radius)
-	tool:SetAttribute("Cooldown", weapon.Cooldown)
-	tool:SetAttribute("AimMode", weapon.AimMode)
-	tool.Parent = backpack
-
-	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	if wasHeld and humanoid then
-		-- Deferred so callers that look in the Backpack straight afterwards still find it
-		tool:SetAttribute("EquipPending", true)
-		task.defer(function()
-			if tool.Parent == backpack and humanoid.Health > 0 then
-				tool:SetAttribute("EquipPending", nil)
-				humanoid:EquipTool(tool)
-			end
-		end)
-	end
+	end)
 end
 
 function ShopServer.ApplyAura(player: Player, auraId: string)

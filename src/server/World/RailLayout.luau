@@ -20,15 +20,15 @@ RailLayout.Balloon = { X = -60, Z = -55, Radius = 14, Fence = 16.5, Clear = 28 }
 
 -- Paths painted into the terrain: { x, z } points
 RailLayout.Paths = {
-	-- Grand Central to the town square
-	{ { -105, -95 }, { -92, -70 }, { -82, -38 }, { -55, -18 }, { -31, -10 } },
-	-- The balloon pad to the station and the square
+	-- Grand Central to the town's north gate
+	{ { -105, -95 }, { -92, -70 }, { -82, -42 }, { -58, -42 }, { -30, -44 }, { 17, -42 }, { 17, -30 } },
+	-- The balloon pad to the station and the town
 	{ { -92, -70 }, { -76, -60 }, { -66, -56 } },
-	{ { -60, -42 }, { -58, -28 }, { -55, -18 } },
+	{ { -60, -42 }, { -58, -42 } },
 	-- River Dock platform to the dock street
 	{ { -186, 92 }, { -173, 74 }, { -170, 48 } },
-	-- South Green platform to the south row
-	{ { 7, 189 }, { 20, 178 }, { 20, 102 } },
+	-- South Green platform to the town's south gate
+	{ { 7, 189 }, { 20, 178 }, { 20, 108 } },
 	-- Mirror Lake stairs to the lake path
 	{ { 372, 129 }, { 364, 148 }, { 366, 162 } },
 	-- Kingsgate Market and Castle Greywall platforms to the market square

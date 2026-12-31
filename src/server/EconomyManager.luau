@@ -9,11 +9,14 @@ local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild(
 local SiegeData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("SiegeData"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
 local VehicleData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("VehicleData"))
+local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
+local WorkerData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WorkerData"))
 
 local EconomyManager = {}
 
-local DATA_KEY_PREFIX = "DestructionVillage_v1_"
-local DATA_STORE_NAME = "DestructionVillagePlayerData_v1"
+-- v2: the medieval rework started everyone afresh. The v1 stores are left alone.
+local DATA_KEY_PREFIX = "DestructionVillage_v2_"
+local DATA_STORE_NAME = "DestructionVillagePlayerData_v2"
 -- How long BindToClose waits for saves. Roblox allows 30 seconds.
 local SHUTDOWN_TIMEOUT = 27
 local MAX_SAVED_QUESTS = 10
@@ -122,15 +125,21 @@ local siegeTimeChangedEvent = Instance.new("BindableEvent")
 -- Fired as (player) after siege time is rented
 EconomyManager.SiegeTimeChanged = siegeTimeChangedEvent.Event
 
+local crewUpdatedEvent = Instance.new("BindableEvent")
+-- Fired as (player) after a hire, a crew upgrade, or the crew being told to rest or work
+EconomyManager.CrewUpdated = crewUpdatedEvent.Event
+
 local function getDefaultData(): Types.PlayerData
 	return {
 		Dollars = 0,
-		EquippedWeapon = "sledgehammer",
 		EquippedSkin = "default",
 		EquippedAura = "none",
 		OwnedWeapons = {
-			sledgehammer = true,
+			[WeaponData.StarterId] = true,
 		},
+		WeaponLevels = {},
+		Crew = {},
+		CrewResting = false,
 		OwnedSkins = {
 			default = true,
 		},
@@ -250,14 +259,52 @@ local function readVehicleUpgrades(value: any): VehicleData.Levels
 	return levels
 end
 
+-- A whole number from 1 up, clamped to max. Nil for anything else; NaN and infinities fail the remainder test.
+local function readLevel(value: any, max: number): number?
+	if type(value) == "number" and value % 1 == 0 and value >= 1 then
+		return math.min(value, max)
+	end
+	return nil
+end
+
+-- Unknown weapons are dropped, along with their levels
+local function readWeapons(stored: any, data: Types.PlayerData)
+	local owned = if type(stored.OwnedWeapons) == "table" then stored.OwnedWeapons else {}
+	local levels = if type(stored.WeaponLevels) == "table" then stored.WeaponLevels else {}
+	for weaponId in WeaponData.Weapons do
+		if owned[weaponId] == true or weaponId == WeaponData.StarterId then
+			data.OwnedWeapons[weaponId] = true
+			local level = readLevel(levels[weaponId], WeaponData.MaxLevel)
+			if level then
+				data.WeaponLevels[weaponId] = level
+			end
+		end
+	end
+end
+
+local function readCrew(value: any): { [string]: number }
+	local crew: { [string]: number } = {}
+	if type(value) ~= "table" then
+		return crew
+	end
+	for workerId in WorkerData.Workers do
+		local level = readLevel(value[workerId], WorkerData.MaxLevel)
+		if level then
+			crew[workerId] = level
+		end
+	end
+	return crew
+end
+
 -- Builds profile data from a stored table. Saves from before a field existed get its default.
 local function readPlayerData(stored: any): Types.PlayerData
 	local data = getDefaultData()
 	data.Dollars = readNumber(stored.Dollars, data.Dollars)
-	data.EquippedWeapon = readString(stored.EquippedWeapon, data.EquippedWeapon)
 	data.EquippedSkin = readString(stored.EquippedSkin, data.EquippedSkin)
 	data.EquippedAura = readString(stored.EquippedAura, data.EquippedAura)
-	readFlags(stored.OwnedWeapons, data.OwnedWeapons)
+	readWeapons(stored, data)
+	data.Crew = readCrew(stored.Crew)
+	data.CrewResting = stored.CrewResting == true
 	readFlags(stored.OwnedSkins, data.OwnedSkins)
 	readFlags(stored.OwnedAuras, data.OwnedAuras)
 	if type(stored.Stats) == "table" then
@@ -276,7 +323,6 @@ local function readPlayerData(stored: any): Types.PlayerData
 	data.VehicleUpgrades = readVehicleUpgrades(stored.VehicleUpgrades)
 
 	-- Ensure starter items are owned
-	data.OwnedWeapons["sledgehammer"] = true
 	data.OwnedSkins["default"] = true
 	data.OwnedAuras["none"] = true
 	return data
@@ -829,16 +875,6 @@ function EconomyManager.UnlockAura(player: Player, auraId: string): boolean
 	return true
 end
 
-function EconomyManager.EquipWeapon(player: Player, weaponId: string): boolean
-	local data = EconomyManager.GetPlayerData(player)
-	if not data or not data.OwnedWeapons[weaponId] then
-		return false
-	end
-	data.EquippedWeapon = weaponId
-	EconomyManager.Commit(player)
-	return true
-end
-
 function EconomyManager.EquipSkin(player: Player, skinId: string): boolean
 	local data = EconomyManager.GetPlayerData(player)
 	if not data or not data.OwnedSkins[skinId] then
@@ -968,6 +1004,86 @@ function EconomyManager.BuyVehicleUpgrade(
 	data.VehicleUpgrades[vehicleId] = levels
 	EconomyManager.Commit(player)
 	return "ok"
+end
+
+-- Takes the dollars and raises the level in one step, one level at a time. Weapons are bought at level 1.
+function EconomyManager.BuyWeaponUpgrade(
+	player: Player,
+	weaponId: string,
+	level: number,
+	price: number
+): "ok" | "unavailable" | "owned" | "order" | "dollars"
+	local profile = getProfile(player)
+	if not profile or closing or profile.lockLost then
+		return "unavailable"
+	end
+	if not rawget(WeaponData.Weapons, weaponId) or readLevel(level, WeaponData.MaxLevel) ~= level then
+		return "unavailable"
+	end
+	local data = profile.data
+	if not data.OwnedWeapons[weaponId] then
+		return "order"
+	end
+	local current = WeaponData.GetLevel(data.WeaponLevels, weaponId)
+	if level <= current then
+		return "owned"
+	end
+	if level ~= current + 1 then
+		return "order"
+	end
+	if not (price >= 0 and data.Dollars >= price) then
+		return "dollars"
+	end
+	data.Dollars -= price
+	data.WeaponLevels[weaponId] = level
+	EconomyManager.Commit(player)
+	return "ok"
+end
+
+-- The same for the crew: level 1 hires the worker
+function EconomyManager.BuyWorker(
+	player: Player,
+	workerId: string,
+	level: number,
+	price: number
+): "ok" | "unavailable" | "owned" | "order" | "dollars"
+	local profile = getProfile(player)
+	if not profile or closing or profile.lockLost then
+		return "unavailable"
+	end
+	if not rawget(WorkerData.Workers, workerId) or readLevel(level, WorkerData.MaxLevel) ~= level then
+		return "unavailable"
+	end
+	local data = profile.data
+	local current = WorkerData.GetLevel(data.Crew, workerId)
+	if level <= current then
+		return "owned"
+	end
+	if level ~= current + 1 then
+		return "order"
+	end
+	if not (price >= 0 and data.Dollars >= price) then
+		return "dollars"
+	end
+	data.Dollars -= price
+	data.Crew[workerId] = level
+	EconomyManager.Commit(player)
+	crewUpdatedEvent:Fire(player)
+	return "ok"
+end
+
+-- Tells the crew to stop work, or to get back to it. False if the profile isn't loaded or the value isn't a boolean.
+function EconomyManager.SetCrewResting(player: Player, resting: boolean): boolean
+	local data = EconomyManager.GetPlayerData(player)
+	if not data or type(resting) ~= "boolean" then
+		return false
+	end
+	if data.CrewResting ~= resting then
+		data.CrewResting = resting
+		EconomyManager.Commit(player)
+		crewUpdatedEvent:Fire(player)
+	end
+	return true
 end
 
 function EconomyManager.HasProcessedReceipt(player: Player, purchaseId: string): boolean

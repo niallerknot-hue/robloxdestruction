@@ -19,16 +19,16 @@ QuestData.RewardGrowthPerRebirth = 0.5
 QuestData.MaxComboGoal = 60
 
 QuestData.Templates = {
-	{ Id = "parts_small", Kind = "DestroyParts", Title = "Smash %d blocks", Goal = 60, Reward = 300 },
-	{ Id = "parts_medium", Kind = "DestroyParts", Title = "Tear down %d blocks", Goal = 200, Reward = 900 },
-	{ Id = "parts_large", Kind = "DestroyParts", Title = "Demolish %d blocks", Goal = 600, Reward = 2800 },
+	{ Id = "parts_small", Kind = "DestroyParts", Title = "Smash %d blocks", Goal = 60, Reward = 100 },
+	{ Id = "parts_medium", Kind = "DestroyParts", Title = "Tear down %d blocks", Goal = 200, Reward = 300 },
+	{ Id = "parts_large", Kind = "DestroyParts", Title = "Demolish %d blocks", Goal = 600, Reward = 950 },
 	{
 		Id = "zone_village",
 		Kind = "DestroyInZone",
 		Title = "Smash %d blocks in the village",
 		ZoneId = "Village",
 		Goal = 80,
-		Reward = 450,
+		Reward = 150,
 	},
 	{
 		Id = "zone_market",
@@ -36,7 +36,7 @@ QuestData.Templates = {
 		Title = "Wreck %d blocks at Kingsgate Market",
 		ZoneId = "Market",
 		Goal = 120,
-		Reward = 1200,
+		Reward = 400,
 	},
 	{
 		Id = "zone_castle",
@@ -44,7 +44,7 @@ QuestData.Templates = {
 		Title = "Breach %d blocks of Castle Greywall",
 		ZoneId = "Castle",
 		Goal = 100,
-		Reward = 2500,
+		Reward = 850,
 	},
 	{
 		Id = "zone_hills",
@@ -52,7 +52,7 @@ QuestData.Templates = {
 		Title = "Topple %d blocks in Watchtower Hills",
 		ZoneId = "Hills",
 		Goal = 60,
-		Reward = 1000,
+		Reward = 350,
 	},
 	{
 		Id = "zone_lake",
@@ -60,7 +60,7 @@ QuestData.Templates = {
 		Title = "Break %d blocks by Mirror Lake",
 		ZoneId = "Lake",
 		Goal = 40,
-		Reward = 800,
+		Reward = 275,
 	},
 	{
 		Id = "zone_dock",
@@ -68,15 +68,15 @@ QuestData.Templates = {
 		Title = "Smash %d blocks at the River Dock",
 		ZoneId = "Dock",
 		Goal = 40,
-		Reward = 600,
+		Reward = 200,
 	},
-	{ Id = "level_one", Kind = "LevelStructures", Title = "Level %d building", Goal = 1, Reward = 700 },
-	{ Id = "level_three", Kind = "LevelStructures", Title = "Level %d buildings", Goal = 3, Reward = 2400 },
-	{ Id = "earn_small", Kind = "EarnDollars", Title = "Earn $%d from demolition", Goal = 500, Reward = 250 },
-	{ Id = "earn_medium", Kind = "EarnDollars", Title = "Earn $%d from demolition", Goal = 3000, Reward = 1200 },
-	{ Id = "earn_large", Kind = "EarnDollars", Title = "Earn $%d from demolition", Goal = 15000, Reward = 5000 },
-	{ Id = "combo_short", Kind = "ReachCombo", Title = "Reach a %d hit combo", Goal = 5, Reward = 350 },
-	{ Id = "combo_long", Kind = "ReachCombo", Title = "Reach a %d hit combo", Goal = 15, Reward = 1500 },
+	{ Id = "level_one", Kind = "LevelStructures", Title = "Level %d building", Goal = 1, Reward = 250 },
+	{ Id = "level_three", Kind = "LevelStructures", Title = "Level %d buildings", Goal = 3, Reward = 800 },
+	{ Id = "earn_small", Kind = "EarnDollars", Title = "Earn $%d from demolition", Goal = 300, Reward = 80 },
+	{ Id = "earn_medium", Kind = "EarnDollars", Title = "Earn $%d from demolition", Goal = 1500, Reward = 300 },
+	{ Id = "earn_large", Kind = "EarnDollars", Title = "Earn $%d from demolition", Goal = 6000, Reward = 1000 },
+	{ Id = "combo_short", Kind = "ReachCombo", Title = "Reach a %d hit combo", Goal = 5, Reward = 120 },
+	{ Id = "combo_long", Kind = "ReachCombo", Title = "Reach a %d hit combo", Goal = 15, Reward = 500 },
 } :: { QuestTemplate }
 
 function QuestData.Create(template: QuestTemplate, rebirths: number): Types.QuestState

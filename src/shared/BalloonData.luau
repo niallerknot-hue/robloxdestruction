@@ -6,12 +6,12 @@ return table.freeze({
 	-- What the pilot can drop. The first is free; the rest are the levels of the balloon's Weapon upgrade in
 	-- VehicleData, bought in order. A pilot may use any they own: the smaller ones reload faster.
 	Weapons = {
-		{ Id = "balloon_rocks", Name = "Rocks", Damage = 600, Radius = 6, Cooldown = 1 },
-		{ Id = "balloon_boulder", Name = "Boulder", Damage = 1800, Radius = 8, Cooldown = 1.4 },
-		{ Id = "balloon_keg", Name = "Powder Keg", Damage = 4500, Radius = 11, Cooldown = 1.9 },
-		{ Id = "balloon_fire", Name = "Fire Barrel", Damage = 9000, Radius = 14, Cooldown = 2.4 },
-		{ Id = "balloon_bomb", Name = "Iron Bomb", Damage = 16000, Radius = 18, Cooldown = 3 },
-		{ Id = "balloon_thunder", Name = "Thunder Bomb", Damage = 30000, Radius = 22, Cooldown = 3.8 },
+		{ Id = "balloon_rocks", Name = "Rocks", Damage = 60, Radius = 5, Cooldown = 1 },
+		{ Id = "balloon_boulder", Name = "Boulder", Damage = 130, Radius = 7, Cooldown = 1.4 },
+		{ Id = "balloon_keg", Name = "Powder Keg", Damage = 280, Radius = 9, Cooldown = 1.9 },
+		{ Id = "balloon_fire", Name = "Fire Barrel", Damage = 560, Radius = 11, Cooldown = 2.4 },
+		{ Id = "balloon_bomb", Name = "Iron Bomb", Damage = 1100, Radius = 13, Cooldown = 3 },
+		{ Id = "balloon_thunder", Name = "Thunder Bomb", Damage = 2000, Radius = 15, Cooldown = 3.8 },
 	} :: { Weapon },
 	DropOffset = -1.5, -- height of the release point, from the ground point under the basket
 	MinDropHeight = 8, -- clear air needed below the release point
@@ -21,12 +21,12 @@ return table.freeze({
 	HealthAttribute = "Health",
 	MaxHealthAttribute = "MaxHealth",
 	Riders = 12, -- counting the pilot
-	MaxHealth = 40000,
-	MaxHitDamage = 10000, -- so even the biggest weapon needs four hits
+	MaxHealth = 6000,
+	MaxHitDamage = 500, -- so even the biggest weapon needs twelve hits
 	HealDelay = 15,
-	HealPerSecond = 1000,
+	HealPerSecond = 150,
 	RespawnSeconds = 5,
-	ShooterReward = 500,
+	ShooterReward = 150,
 	ForwardSpeed = 26,
 	ReverseSpeed = 14,
 	ClimbSpeed = 14,

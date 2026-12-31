@@ -12,18 +12,42 @@ export type DestructibleConfig = {
 	OriginalTransparency: number?,
 }
 
-export type WeaponInfo = {
-	Id: string,
-	Name: string,
+-- One level of a weapon. Which optional fields are set depends on the weapon; see WeaponData.
+export type WeaponLevel = {
 	Damage: number,
 	Radius: number,
 	Cooldown: number,
-	PriceDollars: number,
-	GamePassId: number?, -- no longer sold in the game; owners of the pass keep the item
+	Range: number?,
+	SlamDamage: number?,
+	SlamRadius: number?,
+	SlamLength: number?,
+	SlamCooldown: number?,
+	StrainSeconds: number?,
+	Count: number?,
+	Recharge: number?,
+	Length: number?,
+}
+
+export type WeaponInfo = {
+	Id: string,
+	Name: string,
 	Description: string,
-	ModelColor: Color3?,
-	HeadMaterial: Enum.Material?,
 	AimMode: "Melee" | "Mouse",
+	PriceDollars: number, -- to own it, at level 1
+	UpgradeFactor: number,
+	Levels: { WeaponLevel },
+}
+
+export type WorkerInfo = {
+	Id: string,
+	Name: string,
+	Description: string,
+	Damage: number, -- at level 1
+	Radius: number,
+	Cooldown: number,
+	HirePrice: number,
+	Style: "Swing" | "Throw" | "Smash",
+	Scale: number,
 }
 
 export type AuraInfo = {
@@ -96,6 +120,7 @@ export type AttackSummary = {
 	Dollars: number, -- after multipliers
 	DestroyedByZone: { [string]: number },
 	LevelledStructures: { string }, -- names of structures that just passed the regeneration threshold
+	FromWorker: boolean, -- a hired helper did it: no combo, contracts or event bonus
 }
 
 export type EventInfo = {
@@ -108,10 +133,12 @@ export type EventInfo = {
 
 export type PlayerData = {
 	Dollars: number,
-	EquippedWeapon: string,
 	EquippedSkin: string,
 	EquippedAura: string,
 	OwnedWeapons: { [string]: boolean },
+	WeaponLevels: { [string]: number }, -- level by weapon id; missing is 1
+	Crew: { [string]: number }, -- level by worker id; missing is not hired
+	CrewResting: boolean, -- the player has told their crew to stop work
 	OwnedSkins: { [string]: boolean },
 	OwnedAuras: { [string]: boolean },
 	Stats: {
@@ -187,6 +214,36 @@ export type BalloonDrop = {
 	Velocity: Vector3,
 	Impact: Vector3,
 	FlightTime: number,
+}
+
+-- Something a weapon just did, for every client to draw. Damage is separate and arrives as PlayDestructionFX.
+export type WeaponEffect = {
+	Kind: "Slam"
+		| "HookThrown"
+		| "HookTorn"
+		| "HookMissed"
+		| "BarrelStuck"
+		| "BarrelsLit"
+		| "BarrelsCleared"
+		| "Dragon",
+	UserId: number,
+	Origin: Vector3,
+	Target: Vector3,
+	StartAt: number, -- workspace:GetServerTimeNow()
+	Duration: number, -- seconds until the last thing it does has landed
+	Radius: number,
+	Id: string?, -- one barrel
+	Points: { Vector3 }?, -- slam crack, barrels in the order they go off, or the dragon's fire
+	Interval: number?, -- seconds between Points
+	Normal: Vector3?, -- the surface a barrel or hook is stuck to
+}
+
+-- Sent to a player when a weapon's readiness changes. Times are workspace:GetServerTimeNow()
+export type WeaponStatus = {
+	WeaponId: string,
+	ReadyAt: number, -- the slam, chain or horn; for barrels, when the next one is back
+	Stock: number?, -- barrels in hand
+	Placed: number?, -- barrels stuck and waiting
 }
 
 return {}

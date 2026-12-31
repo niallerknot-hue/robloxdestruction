@@ -1,8 +1,7 @@
 --!strict
--- Timber-framed cottages and the village shops. The ridge runs front to back, the front faces local +Z.
+-- The timber-framed cottages outside the town wall. The ridge runs front to back, the front faces local +Z.
 local Builder = require(script.Parent.Builder)
 local Garden = require(script.Parent.Garden)
-local RailKit = require(script.Parent.Parent.World.RailKit)
 
 local Houses = {}
 
@@ -11,7 +10,6 @@ local WALL_HEIGHT = 12
 local BRICK_SIZE = 4.2
 local WALL_THICKNESS = 1
 local ROOF_BRICK_SIZE = 4.3
-local SHOP_ROOF_BRICK_SIZE = 5
 
 local BEAM_COLOR = Color3.fromRGB(75, 45, 25)
 local WOOD_COLOR = Color3.fromRGB(95, 60, 35)
@@ -218,167 +216,6 @@ function Houses.Cottage(
 	chimney(site, w / 2 - 2, -5.5, 18.6)
 	cottageFurniture(site, palette.door)
 	Garden.Build(site, garden)
-end
-
-export type ShopKind = "blacksmith" | "tavern" | "bakery" | "general"
-
-local SHOP_SIGNS: { [ShopKind]: string } = {
-	blacksmith = "BLACKSMITH",
-	tavern = "THE RED LION",
-	bakery = "BAKERY",
-	general = "GENERAL STORE",
-}
-
-export type ShopPalette = { wall: Builder.Style, roof: Color3, awning: Color3 }
-
--- Fittings for a shop's trade. The floor is at y = 2, the back wall's inner face at z = -12.5.
-local function shopProps(site: Site, kind: ShopKind)
-	local function piece(
-		name: string,
-		size: Vector3,
-		position: Vector3,
-		color: Color3,
-		material: Enum.Material,
-		health: number?
-	)
-		local hp = health or 45
-		Builder.Part(site, name, size, CFrame.new(position), color, material, { health = hp, reward = hp // 3 })
-	end
-	local dark = Color3.fromRGB(35, 35, 40)
-	local planks = Enum.Material.WoodPlanks
-	piece("Shelving", Vector3.new(8, 6, 1.4), Vector3.new(-4, 5, -11.8), WOOD_COLOR, planks)
-
-	if kind == "blacksmith" then
-		local embers = Color3.fromRGB(255, 120, 30)
-		piece("ForgeHearth", Vector3.new(4, 3, 4), Vector3.new(-7, 3.5, -2), CHIMNEY_COLOR, Enum.Material.Brick, 180)
-		piece("ForgeEmbers", Vector3.new(3, 0.5, 3), Vector3.new(-7, 5.25, -2), embers, Enum.Material.Neon)
-		piece("AnvilBase", Vector3.new(1.4, 1.6, 1.8), Vector3.new(-2, 2.8, -1), dark, Enum.Material.Metal, 200)
-		piece("HeavyIronAnvil", Vector3.new(2, 1, 3.4), Vector3.new(-2, 4.1, -1), dark, Enum.Material.Metal, 250)
-		piece("QuenchTrough", Vector3.new(2, 1.6, 4), Vector3.new(4, 2.8, -5), STONE_COLOR, Enum.Material.Slate)
-		for i = 0, 2 do
-			piece("IronStock", Vector3.new(0.4, 0.4, 4), Vector3.new(7 + i, 2.2, 0), dark, Enum.Material.Metal)
-		end
-	elseif kind == "tavern" then
-		for i = 0, 3 do
-			Builder.Barrel(site, "AleBarrel", Vector3.new(8.6, 3.75, -9 + i * 3), 2.6, 3.5, WOOD_COLOR)
-		end
-		for _, z in { -4, 4 } do
-			piece("TavernTable", Vector3.new(4, 0.5, 4), Vector3.new(-5, 5, z), WOOD_COLOR, planks)
-			piece("TableLeg", Vector3.new(1, 2.75, 1), Vector3.new(-5, 3.375, z), BEAM_COLOR, Enum.Material.Wood)
-			piece("TavernBench", Vector3.new(1.4, 1.6, 4), Vector3.new(-8.4, 2.8, z), BEAM_COLOR, Enum.Material.Wood)
-		end
-	elseif kind == "bakery" then
-		local glow = Color3.fromRGB(255, 140, 40)
-		local crust = Color3.fromRGB(195, 135, 70)
-		piece("BreadOven", Vector3.new(5, 5, 4), Vector3.new(6.5, 4.5, -10), CHIMNEY_COLOR, Enum.Material.Brick, 180)
-		piece("OvenMouth", Vector3.new(2.4, 1.6, 0.4), Vector3.new(6.5, 4, -7.8), glow, Enum.Material.Neon)
-		for i = 0, 3 do
-			piece(
-				"BreadLoaf",
-				Vector3.new(1.4, 0.8, 0.9),
-				Vector3.new(-7 + i * 2, 8.4, -11.8),
-				crust,
-				Enum.Material.Sand
-			)
-		end
-		piece("KneadingTable", Vector3.new(3, 3, 6), Vector3.new(-6, 3.5, 0), LINEN_COLOR, planks)
-	else
-		for i = 0, 2 do
-			piece("Crate", Vector3.new(3, 3, 3), Vector3.new(8, 3.5, -9 + i * 3.2), WOOD_COLOR, planks)
-			piece(
-				"Sack",
-				Vector3.new(2, 2.4, 2),
-				Vector3.new(-8.5, 3.2, -6 + i * 2.6),
-				LINEN_COLOR,
-				Enum.Material.Fabric
-			)
-			Builder.Barrel(site, "Barrel", Vector3.new(-3 + i * 3, 3.5, 2), 2.4, 3, WOOD_COLOR)
-		end
-	end
-end
-
-function Houses.Shop(parent: Instance, origin: CFrame, id: string, name: string, kind: ShopKind, palette: ShopPalette)
-	local w, l = 22, 26
-	local site = Builder.NewSite(parent, origin, id, name, 40, BASE_Y)
-	Builder.RegisterOrientedFootprint(origin, (w + 1) / 2, (l + 1) / 2)
-
-	Builder.Ground(
-		site,
-		"StoneBase",
-		Vector3.new(w + 1, BASE_Y, l + 1),
-		CFrame.new(0, BASE_Y / 2, 0),
-		STONE_COLOR,
-		Enum.Material.Cobblestone
-	)
-	doorSteps(site, -4.1, l / 2 + 0.5)
-
-	local style = palette.wall
-	local frontLength, sideLength = w - 1.2, l - 1.2
-	local front = CFrame.new(0, BASE_Y, l / 2)
-	local back = CFrame.new(0, BASE_Y, -l / 2)
-	local right = CFrame.new(w / 2, BASE_Y, 0) * CFrame.Angles(0, math.rad(90), 0)
-	local left = CFrame.new(-w / 2, BASE_Y, 0) * CFrame.Angles(0, math.rad(90), 0)
-
-	-- Open doorway on the left of the front, serving hatch on the right
-	Builder.Wall(site, front, frontLength, WALL_HEIGHT, WALL_THICKNESS, style, BRICK_SIZE, {
-		rect(-6.2, -2, 0, 8.4),
-		window(0, 8.4),
-	})
-	wallWithWindows(site, back, frontLength, style, -1, { window(2.2, 6.4) })
-	wallWithWindows(site, left, sideLength, style, -1, { window(-2, 2.2) })
-	wallWithWindows(site, right, sideLength, style, 1, { window(-2, 2.2) })
-	Builder.CornerPosts(site, w / 2, l / 2, BASE_Y, WALL_HEIGHT, BRICK_SIZE, BEAM_COLOR)
-
-	Builder.Part(
-		site,
-		"ShopCounter",
-		Vector3.new(8.4, 4, 1.5),
-		CFrame.new(4.2, BASE_Y + 2, l / 2 - 1.25),
-		WOOD_COLOR,
-		Enum.Material.WoodPlanks,
-		{ health = 60, reward = 20 }
-	)
-
-	local awningDepth, tilt = 4.5, math.rad(15)
-	local awningY = BASE_Y + 10.4 - math.sin(tilt) * awningDepth / 2
-	local awningZ = l / 2 + 0.5 + math.cos(tilt) * awningDepth / 2
-	Builder.Panel(
-		site,
-		CFrame.new(0, awningY, awningZ) * CFrame.Angles(tilt, 0, 0),
-		Vector3.new(19, 0.4, awningDepth),
-		{ color = palette.awning, material = Enum.Material.Fabric, brickType = "Roof" },
-		4.8
-	)
-
-	local angle = math.rad(32)
-	local wallTop = BASE_Y + WALL_HEIGHT
-	local rise = (w / 2) * math.tan(angle)
-	for _, side in { -1, 1 } do
-		Builder.Gable(site, CFrame.identity, side * l / 2, w / 2, wallTop, rise, WALL_THICKNESS, style)
-		tieBeam(site, frontLength / 2, side * (l / 2 + WALL_THICKNESS / 2 + 0.15))
-	end
-	local sign = Builder.Part(
-		site,
-		"ShopSign",
-		Vector3.new(7, 2.4, 0.3),
-		CFrame.new(0, wallTop + 1.7, l / 2 + WALL_THICKNESS / 2 + 0.15),
-		palette.awning,
-		Enum.Material.WoodPlanks,
-		{ health = 50, reward = 12, structural = true }
-	)
-	RailKit.Letter(sign, SHOP_SIGNS[kind], Enum.NormalId.Back)
-	Builder.Roof(
-		site,
-		CFrame.identity,
-		{ Builder.Pitch(w / 2, wallTop, angle, 1.5) },
-		l + 3,
-		{ color = palette.roof, material = Enum.Material.Slate, brickType = "Roof" },
-		BEAM_COLOR,
-		SHOP_ROOF_BRICK_SIZE
-	)
-
-	chimney(site, w / 2 - 2, 6, 19.5)
-	shopProps(site, kind)
 end
 
 return Houses

@@ -36,7 +36,6 @@ local WOOD_HIT = {
 	clip(9113225734, 0.09, 349, 0.36),
 	clip(9120888980, 0, 293, 0.12),
 }
-local AXE_CHOP = { clip(9120808574, 0, 205, 0.12), clip(9120809592, 0, 128, 0.08) }
 local METAL_HIT = {
 	clip(9119072660, 0, 699, 0.3),
 	clip(9119072674, 0, 427, 0.34),
@@ -72,9 +71,7 @@ local WHOOSH_HEAVY = {
 	clip(9120729007, 0.08, 245, 0.23),
 	clip(9120742716, 0.04, 378, 0.34),
 }
-local WHOOSH_LIGHT = { clip(9120972321, 0.07, 124, 0.15), clip(9120972323, 0.07, 55, 0.13) }
 local DYNAMITE_FIRE = { clip(9116973607, 0, 265, 0.79), clip(9116973611, 0, 269, 0.62) }
-local PLASMA_FIRE = { clip(9116236630, 0.38, 262, 0.85), clip(9116235979, 0.4, 208, 0.88) }
 local CATAPULT_FIRE = { clip(17283613561, 0, 311, 1.15) }
 local BOULDER_IMPACT = {
 	clip(9118584349, 0, 273, 0.79),
@@ -112,7 +109,6 @@ end
 local SoundData: { [string]: Types.SoundEntry } = {
 	-- The weapon landing on something
 	StrikeWood = entry(WOOD_HIT, 0.95, 0.94, 1.08, 1, 80, 6),
-	StrikeAxe = entry(AXE_CHOP, 0.95, 0.92, 1.06, 0.5, 80, 6),
 	StrikeStone = entry(STONE_HIT, 0.95, 0.94, 1.08, 1, 80, 6),
 	StrikeGlass = entry(GLASS_BREAK, 0.7, 1.1, 1.25, 0.5, 80, 4),
 	StrikeMetal = entry(METAL_HIT, 0.85, 0.92, 1.08, 0.8, 80, 4),
@@ -128,15 +124,34 @@ local SoundData: { [string]: Types.SoundEntry } = {
 
 	-- Weapons
 	SwingSledge = entry(WHOOSH_HEAVY, 0.35, 0.95, 1.05, 0.5, 40, 3),
-	SwingSpiked = entry(WHOOSH_LIGHT, 0.35, 0.8, 0.9, 0.4, 40, 3),
 	SwingDemolisher = entry(WHOOSH_HEAVY, 0.45, 0.72, 0.8, 0.6, 40, 3),
-	SwingAxe = entry(WHOOSH_LIGHT, 0.4, 1.05, 1.18, 0.4, 40, 3),
-	JackhammerLoop = entry({ clip(9125365589, 0.55, 90, 1.55) }, 0.45, 1, 1, 0, 90, 1),
-	ChainsawLoop = entry({ clip(9113764695, 0.3, 29, 1.7) }, 0.45, 1, 1, 0, 90, 1),
 	FireDynamite = entry(DYNAMITE_FIRE, 0.6, 0.95, 1.05, 1, 60, 4),
-	FirePlasma = entry(PLASMA_FIRE, 0.6, 0.95, 1.05, 0.8, 60, 4),
 	Explosion = entry(EXPLOSION, 0.85, 0.9, 1.05, 2.5, 75, 4),
-	PlasmaImpact = entry(EXPLOSION, 0.75, 1.25, 1.4, 1.8, 75, 4),
+
+	-- War Hammer: the charge rises in pitch, then a bell says it is ready
+	ChargeLoop = entry({ clip(9119462937, 0.5, 82, 17.5) }, 0.7, 1, 1, 0, 90, 1),
+	ChargeReady = entry({ clip(9113584861, 0.02, 306, 1.09) }, 0.3, 1.7, 1.75, 0.6, 70, 1),
+	SlamBoom = entry(BOULDER_IMPACT, 1.2, 0.7, 0.8, 2.5, 85, 4),
+	CrackBurst = entry(STONE_HIT, 0.8, 0.6, 0.75, 0.7, 60, 4),
+
+	-- Grapple Chain
+	ChainThrow = entry(WHOOSH_HEAVY, 0.55, 1.15, 1.3, 0.5, 50, 3),
+	ChainBite = entry(METAL_HIT, 0.9, 0.7, 0.8, 0.7, 70, 3),
+	ChainCreakLoop = entry({ clip(9126282474, 0.5, 214, 4.8) }, 0.6, 1.3, 1.3, 0, 70, 1),
+	ChainTear = entry(STONE_BREAK, 1.1, 0.65, 0.75, 2.5, 75, 3),
+
+	-- Powder Barrels
+	BarrelStick = entry({ clip(9116675967, 0.02, 229, 0.21) }, 0.8, 0.7, 0.8, 0.5, 50, 4),
+	FuseLoop = entry({ clip(9114428740, 0.6, 176, 2.4) }, 0.2, 2.4, 2.4, 0, 30, 1),
+
+	-- Dragon Horn. The horn is the station whistle far below its pitch; the roar is a chainsaw and a burner, slowed.
+	HornCall = entry({ clip(9119628064, 0.27, 79, 3.69) }, 1.3, 0.42, 0.43, 3.5, 190, 3),
+	HornFanfare = entry(plain(72113358333237), 0.5, 0.55, 0.55, 3, 180, 2),
+	DragonGrowl = entry({ clip(9113764695, 0.3, 29, 1.7) }, 1.3, 0.3, 0.33, 2.2, 190, 4),
+	DragonRoar = entry({ clip(9114554766, 0.8, 495, 4.08) }, 1.6, 0.45, 0.5, 3, 190, 4),
+	DragonFireLoop = entry({ clip(9114428740, 0.6, 176, 2.4) }, 1.3, 0.65, 0.65, 0, 150, 1),
+	DragonWing = entry(WHOOSH_HEAVY, 0.9, 0.35, 0.42, 1, 100, 4),
+	FireImpact = entry(EXPLOSION, 0.7, 0.55, 0.7, 1.6, 90, 4),
 
 	-- Siege engines. The ballista is its two recordings over a quiet catapult release.
 	SiegeReleaseBallista = entry({ clip(9114001369, 0.03, 164, 0.13) }, 0.6, 0.95, 1.05, 0.4, 60, 3),
@@ -193,7 +208,6 @@ SoundData.BalloonHitSnap.MinInterval = 0.25
 -- What to use instead if none of an entry's own recordings load
 local FALLBACKS: { [string]: string } = {
 	StrikeWood = "StrikeStone",
-	StrikeAxe = "StrikeWood",
 	StrikeStone = "StrikeWood",
 	StrikeGlass = "StrikeStone",
 	StrikeMetal = "StrikeStone",
@@ -204,9 +218,11 @@ local FALLBACKS: { [string]: string } = {
 	BreakMetal = "StrikeMetal",
 	Collapse = "BreakStone",
 	CollapseTimber = "BreakWood",
-	PlasmaImpact = "Explosion",
 	FireDynamite = "SwingDemolisher",
-	FirePlasma = "FireDynamite",
+	SlamBoom = "Explosion",
+	FireImpact = "Explosion",
+	DragonRoar = "Collapse",
+	DragonGrowl = "DragonRoar",
 	SiegeReleaseTrebuchet = "SwingDemolisher",
 	SiegeReleaseCatapult = "SwingDemolisher",
 	SiegeImpactStone = "Explosion",

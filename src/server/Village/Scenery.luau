@@ -1,16 +1,17 @@
 --!strict
--- Town square, parked vehicles and the woods
+-- Town square and the woods
 local Builder = require(script.Parent.Builder)
+local TownPlan = require(script.Parent.TownPlan)
 local PartBuilder = require(script.Parent.Parent.World.PartBuilder)
 local RailLayout = require(script.Parent.Parent.World.RailLayout)
 
 local Scenery = {}
 
 local TREE_COUNT = 20
--- Rough lines of the streets west of the square (to the hamlet and the dock), kept free of trunks
+-- Rough lines of the roads west of the town (to the dock and the hamlet), kept free of trunks
 local STREETS = {
-	{ Vector2.new(-30, 0), Vector2.new(-220, 60) },
-	{ Vector2.new(-30, 0), Vector2.new(-100, 135) },
+	{ Vector2.new(-75, 22), Vector2.new(-220, 60) },
+	{ Vector2.new(-60, 118), Vector2.new(-101, 165) },
 }
 
 local function createPart(
@@ -106,17 +107,19 @@ end
 
 function Scenery.TownSquare(parent: Instance, squareOrigin: CFrame)
 	local site = Builder.NewSite(parent, squareOrigin, "town_square", "Town Square", 30, 0)
-	Builder.RegisterOrientedFootprint(squareOrigin, 30, 30)
+	local square = TownPlan.Square
+	local width, depth = square.MaxX - square.MinX, square.MaxZ - square.MinZ
+	local middle = Vector3.new((square.MinX + square.MaxX) / 2, 0, (square.MinZ + square.MaxZ) / 2)
 
 	local paving = Color3.fromRGB(130, 130, 135)
-	local floor = CFrame.new(0, 0.5, 0)
-	Builder.Ground(site, "TownSquareFloor", Vector3.new(60, 1, 60), floor, paving, Enum.Material.Cobblestone)
+	local function ground(name: string, size: Vector3, at: Vector3)
+		Builder.Ground(site, name, size, CFrame.new(middle + at), paving, Enum.Material.Cobblestone)
+	end
+	ground("TownSquareFloor", Vector3.new(width - 2, 1, depth - 2), Vector3.new(0, 0.5, 0))
 	-- A half-height kerb, so the edge of the plaza is two easy steps
 	for _, side in { -1, 1 } do
-		local alongZ = CFrame.new(side * 30.5, 0.25, 0)
-		Builder.Ground(site, "Kerb", Vector3.new(1, 0.5, 62), alongZ, paving, Enum.Material.Cobblestone)
-		local alongX = CFrame.new(0, 0.25, side * 30.5)
-		Builder.Ground(site, "Kerb", Vector3.new(60, 0.5, 1), alongX, paving, Enum.Material.Cobblestone)
+		ground("Kerb", Vector3.new(1, 0.5, depth), Vector3.new(side * (width / 2 - 0.5), 0.25, 0))
+		ground("Kerb", Vector3.new(width - 2, 0.5, 1), Vector3.new(0, 0.25, side * (depth / 2 - 0.5)))
 	end
 
 	local timber = Color3.fromRGB(90, 55, 30)
@@ -155,95 +158,8 @@ function Scenery.TownSquare(parent: Instance, squareOrigin: CFrame)
 
 	-- The same capped iron lanterns as the castle and bridges, placed clear of every door path
 	local structure = { Model = site.model, Id = site.id }
-	for _, spot in { Vector2.new(10, 27), Vector2.new(-10, 27), Vector2.new(18, -24), Vector2.new(-18, -24) } do
+	for _, spot in { Vector2.new(22, 21), Vector2.new(-22, 21), Vector2.new(22, -10), Vector2.new(-22, -24) } do
 		PartBuilder.LanternPost(structure, squareOrigin * CFrame.new(spot.X, 0, spot.Y), 9)
-	end
-end
-
-function Scenery.Vehicles(parent: Instance, origin: CFrame)
-	local site = Builder.NewSite(parent, origin, "village_vehicles", "Village Vehicles", 35, 0)
-
-	-- Vintage Delivery Van
-	local vanCF = origin * CFrame.new(4, 0, -18) * CFrame.Angles(0, math.rad(-25), 0)
-	Builder.RegisterOrientedFootprint(vanCF, 4, 8)
-	-- Van Chassis & Body
-	createPart(
-		site,
-		Vector3.new(7, 3, 14),
-		vanCF * CFrame.new(0, 2.5, 0),
-		Color3.fromRGB(45, 75, 120),
-		Enum.Material.Metal,
-		"VanChassis",
-		160,
-		50
-	)
-	createPart(
-		site,
-		Vector3.new(6.8, 3.5, 9),
-		vanCF * CFrame.new(0, 5.5, -2),
-		Color3.fromRGB(230, 225, 210),
-		Enum.Material.Metal,
-		"VanCargoBox",
-		120,
-		35
-	)
-	-- Windshield
-	createPart(
-		site,
-		Vector3.new(6.4, 2.8, 0.4),
-		vanCF * CFrame.new(0, 5, 3.2),
-		Color3.fromRGB(180, 220, 240),
-		Enum.Material.Glass,
-		"VanWindshield",
-		25,
-		10
-	)
-	-- 4 Wheels
-	for _, xOff in { -3.6, 3.6 } do
-		for _, zOff in { -4.5, 4.5 } do
-			createPart(
-				site,
-				Vector3.new(0.8, 2.8, 2.8),
-				vanCF * CFrame.new(xOff, 1.4, zOff),
-				Color3.fromRGB(25, 25, 25),
-				Enum.Material.Rubber,
-				"VanWheel",
-				40,
-				12,
-				false,
-				Enum.PartType.Cylinder
-			)
-		end
-	end
-
-	-- Wooden Farm Wagon
-	local wagonCF = origin * CFrame.new(-18, 0, 16) * CFrame.Angles(0, math.rad(40), 0)
-	Builder.RegisterOrientedFootprint(wagonCF, 4, 6)
-	createPart(
-		site,
-		Vector3.new(6, 2.5, 10),
-		wagonCF * CFrame.new(0, 2, 0),
-		Color3.fromRGB(90, 55, 30),
-		Enum.Material.WoodPlanks,
-		"WagonBody",
-		70,
-		20
-	)
-	for _, xOff in { -3.2, 3.2 } do
-		for _, zOff in { -3.5, 3.5 } do
-			createPart(
-				site,
-				Vector3.new(0.5, 3, 3),
-				wagonCF * CFrame.new(xOff, 1.5, zOff),
-				Color3.fromRGB(60, 40, 20),
-				Enum.Material.Wood,
-				"WagonWheel",
-				30,
-				10,
-				false,
-				Enum.PartType.Cylinder
-			)
-		end
 	end
 end
 

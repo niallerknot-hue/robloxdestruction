@@ -1,5 +1,6 @@
 --!strict
--- Destruction effects from the batched FX event: dust, chips, explosions, tracers, shake and damage numbers.
+-- Destruction effects from the batched FX event: dust, chips, explosions, shake, flashes and damage numbers.
+local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -7,7 +8,7 @@ local TweenService = game:GetService("TweenService")
 
 local Constants = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Constants"))
 local Types = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Types"))
-local WeaponData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WeaponData"))
+local WorkerData = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WorkerData"))
 local SoundController = require(script.Parent.SoundController)
 local Strikes = require(script.Parent.Strikes)
 
@@ -15,6 +16,8 @@ local POOL_SIZE = 24
 local BLAST_POOL_SIZE = 6
 local MAX_FLOATING_TEXTS = 8
 local SHAKE_RANGE = 120
+local WORKER_HEARING_RANGE = 55 -- a hired worker's breakages are heard only this close to the camera
+local WORKER_VOLUME = 0.4
 
 local VFXController = {}
 
@@ -194,27 +197,39 @@ local function stepShake(delta: number)
 	end
 end
 
-function VFXController.Tracer(from: Vector3, to: Vector3, color: Color3)
-	local offset = to - from
-	if offset.Magnitude < 1 then
+-- Shake that fades with distance from the camera, gone beyond range
+function VFXController.ShakeAt(position: Vector3, strength: number, range: number, duration: number)
+	local camera = workspace.CurrentCamera
+	if camera then
+		local closeness = 1 - (camera.CFrame.Position - position).Magnitude / range
+		if closeness > 0 then
+			VFXController.Shake(strength * closeness, duration)
+		end
+	end
+end
+
+local flash: ColorCorrectionEffect? = nil
+
+-- A blink of light for an impact close by
+function VFXController.Flash(position: Vector3, strength: number, range: number)
+	local camera = workspace.CurrentCamera
+	if not camera then
 		return
 	end
-	local streak =
-		effectPart(Vector3.new(0.2, 0.2, offset.Magnitude), CFrame.lookAt(from:Lerp(to, 0.5), to), color, 0.35)
-	TweenService
-		:Create(streak, TweenInfo.new(0.25), { Transparency = 1, Size = Vector3.new(0.05, 0.05, offset.Magnitude) })
-		:Play()
-	local shot = effectPart(Vector3.one * 0.9, CFrame.new(from), color, 0)
-	shot.Shape = Enum.PartType.Ball
-	TweenService
-		:Create(shot, TweenInfo.new(Strikes.TracerSeconds, Enum.EasingStyle.Linear), { CFrame = CFrame.new(to) })
-		:Play()
-	task.delay(Strikes.TracerSeconds + 0.01, function()
-		shot:Destroy()
-	end)
-	task.delay(0.3, function()
-		streak:Destroy()
-	end)
+	local closeness = 1 - (camera.CFrame.Position - position).Magnitude / range
+	if closeness <= 0 then
+		return
+	end
+	local existing = flash
+	local shown: ColorCorrectionEffect = if existing and existing.Parent
+		then existing
+		else Instance.new("ColorCorrectionEffect")
+	shown.Name = "ImpactFlash"
+	shown.Parent = Lighting
+	flash = shown
+	shown.Brightness = strength * closeness
+	shown.Contrast = strength * closeness * 0.6
+	TweenService:Create(shown, TweenInfo.new(0.3), { Brightness = 0, Contrast = 0 }):Play()
 end
 
 local function explosion(
@@ -251,31 +266,10 @@ local function explosion(
 		Pitch = pitch,
 	})
 
-	local camera = workspace.CurrentCamera
-	if camera then
-		local closeness = 1 - (camera.CFrame.Position - position).Magnitude / SHAKE_RANGE
-		if closeness > 0 then
-			VFXController.Shake(0.9 * closeness, 0.45)
-		end
-	end
+	VFXController.ShakeAt(position, 0.9, SHAKE_RANGE, 0.45)
 end
 
 VFXController.Explosion = explosion
-
--- Where another player's tracer starts: the weapon they are holding. Our own is drawn when we fire.
-local function shooterPosition(weaponId: string, attackerUserId: number?): Vector3?
-	local attacker = attackerUserId and Players:GetPlayerByUserId(attackerUserId)
-	if not attacker or attacker == Players.LocalPlayer then
-		return nil
-	end
-	local character = attacker.Character
-	local tool = character and character:FindFirstChildOfClass("Tool")
-	if not tool or tool:GetAttribute("WeaponId") ~= weaponId then
-		return nil
-	end
-	local handle = tool:FindFirstChild("Handle")
-	return if handle and handle:IsA("BasePart") then handle.Position else nil
-end
 
 -- Where a siege shot comes down, whether or not anything breaks. Radius is the engine's blast radius.
 function VFXController.Impact(position: Vector3, radius: number, heavy: boolean, sound: string?, userId: number?)
@@ -368,9 +362,8 @@ local function onDestructionFx(
 	weaponId: string,
 	attackerUserId: number?
 )
-	local weapon = WeaponData[weaponId]
-	local ranged = weapon ~= nil and weapon.AimMode == "Mouse"
-	local melee = weapon ~= nil and not ranged
+	-- Only the hammer's swing is predicted here. Slams, hooks, barrels and dragon fire are drawn by WeaponEffects.
+	local melee = weaponId == "war_hammer"
 	local own = attackerUserId == Players.LocalPlayer.UserId
 	-- Melee replies are matched to their swing by position; shots and the ram only by weapon
 	local swing = if own then Strikes.Claim(weaponId, hitPosition, not melee) else nil
@@ -384,26 +377,19 @@ local function onDestructionFx(
 		-- Siege strikes are heard from the projectile or the ram, and our own swing has usually struck already
 		local material = struckMaterial(events, hitPosition)
 		if melee and material and not (swing and swing.Struck) then
-			Strikes.PlayStrike(material, hitPosition, attackerUserId, weaponId)
+			Strikes.PlayStrike(material, hitPosition, attackerUserId)
 			if swing then
 				swing.Struck = true
 			end
 		end
-		Strikes.PlayBreaks(events, hitPosition, attackerUserId)
-
-		if weapon and ranged then
-			local plasma = weaponId == "plasma_annihilator"
-			local color = if plasma
-				then weapon.ModelColor or Color3.fromRGB(0, 180, 255)
-				else Color3.fromRGB(255, 140, 40)
-			local sound = if plasma then "PlasmaImpact" else "Explosion"
-			explosion(hitPosition, color, weapon.Radius, sound, attackerUserId)
-			-- Siege engine ids are not in WeaponData, so they never reach here
-			local from = shooterPosition(weaponId, attackerUserId)
-			if from then
-				VFXController.Tracer(from, hitPosition, color)
-				SoundController.Play(Strikes.SwingSounds[weaponId], from, { Source = tostring(attackerUserId) })
-			end
+		-- A worker's blow itself is CrewController's to play; only what breaks is added, quietly and nearby
+		if weaponId ~= WorkerData.SourceId then
+			Strikes.PlayBreaks(events, hitPosition, attackerUserId)
+			return
+		end
+		local camera = workspace.CurrentCamera
+		if camera and (camera.CFrame.Position - hitPosition).Magnitude <= WORKER_HEARING_RANGE then
+			Strikes.PlayBreaks(events, hitPosition, attackerUserId, WORKER_VOLUME)
 		end
 	end
 

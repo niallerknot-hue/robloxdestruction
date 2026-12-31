@@ -127,7 +127,7 @@ local function populate()
 		Key = "Rebirth",
 		Title = string.format("Rebirth (%d so far)", rebirths),
 		Description = string.format(
-			"Costs $%s and resets dollars to 0. Keeps your gear. +%d%% earnings each time.",
+			"Costs $%s and resets dollars to 0. Keeps your gear and crew. +%d%% earnings each time.",
 			Theme.formatNumber(cost),
 			math.floor(Constants.Rebirth.BonusPerRebirth * 100)
 		),

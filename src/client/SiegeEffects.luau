@@ -301,7 +301,7 @@ local function land(position: Vector3, radius: number, heavy: boolean, material:
 		return
 	end
 	VFXController.Impact(position, radius, false, "SiegeImpactBolt", userId)
-	Strikes.PlayStrike(material, position, userId, "ballista")
+	Strikes.PlayStrike(material, position, userId)
 end
 
 local function isFinite(vector: Vector3): boolean
